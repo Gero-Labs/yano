@@ -53,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.ADA;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.admit;
+import static org.yanoproject.runtime.mempool.MempoolTestWorld.admitLocal;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.build;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.confirm;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.extraInput;
@@ -680,8 +681,8 @@ class LedgerMempoolTest {
     void aLocalConflictOnEveryInputCarriesTheMempoolFailure() {
         accept(pay(0));
 
-        MempoolAdmissionResult conflict = admit(mempool, build(payment(extraInput(0), ADA.multiply(BigInteger.TWO)
-                .add(BigInteger.ONE)), world));
+        MempoolAdmissionResult conflict = admitLocal(mempool, build(payment(extraInput(0),
+                ADA.multiply(BigInteger.TWO).add(BigInteger.ONE)), world));
 
         assertThat(conflict.status()).isEqualTo(MempoolAdmissionResult.Status.CONFLICT);
         assertThat(conflict.ledgerFailures()).containsExactly(
@@ -695,7 +696,7 @@ class LedgerMempoolTest {
         TxSpec spec = payment(extraInput(0), ADA.multiply(BigInteger.TWO));
         spec.inputs.add(extraInput(1));
 
-        MempoolAdmissionResult conflict = admit(mempool, build(spec, world));
+        MempoolAdmissionResult conflict = admitLocal(mempool, build(spec, world));
 
         assertThat(conflict.status()).isEqualTo(MempoolAdmissionResult.Status.CONFLICT);
         assertThat(conflict.ledgerFailures()).extracting(LedgerFailure::qualifiedName)
@@ -736,7 +737,7 @@ class LedgerMempoolTest {
         byte[] tx = pay(0);
         accept(tx);
 
-        MempoolAdmissionResult duplicate = admit(mempool, tx);
+        MempoolAdmissionResult duplicate = admitLocal(mempool, tx);
 
         assertThat(duplicate.status()).isEqualTo(MempoolAdmissionResult.Status.DUPLICATE);
         assertThat(duplicate.ledgerFailures()).containsExactly(

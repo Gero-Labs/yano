@@ -299,6 +299,18 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
     public MempoolAdmissionResult tryAdmit(byte[] txBytes, TxValidationRequest.Origin origin,
                                            AdmissionValidator validator, MempoolAdmissionLimits limits,
                                            Consumer<MemPoolTransaction> acceptedListener) {
+        return tryAdmit(txBytes, origin, false, validator, limits, acceptedListener);
+    }
+
+    /**
+     * As {@link #tryAdmit(byte[], TxValidationRequest.Origin, AdmissionValidator, MempoolAdmissionLimits, Consumer)};
+     * with {@code refusalVerdict}, a transaction refused before validation (DUPLICATE, CONFLICT) also carries the
+     * engine's verdict in {@link MempoolAdmissionResult#ledgerFailures()}, for a node-to-client submitter, at the cost
+     * of one engine run under the lane.
+     */
+    public MempoolAdmissionResult tryAdmit(byte[] txBytes, TxValidationRequest.Origin origin, boolean refusalVerdict,
+                                           AdmissionValidator validator, MempoolAdmissionLimits limits,
+                                           Consumer<MemPoolTransaction> acceptedListener) {
         Objects.requireNonNull(txBytes, "txBytes");
         Objects.requireNonNull(origin, "origin");
         if (lane.isHeldByCurrentThread()) {
@@ -348,7 +360,8 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             if (existing != null) {
                 duplicateRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.DUPLICATE, txHash,
-                        copy(existing.transaction()), List.of(), "already present", localVerdict(s, owned, origin));
+                        copy(existing.transaction()), List.of(), "already present",
+                        refusalVerdict(s, owned, origin, refusalVerdict));
             }
             for (Outpoint input : projection.regularInputs()) {
                 String spender = s.indexes().spentBy().get(input);
@@ -356,7 +369,7 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     conflictRejections++;
                     return new MempoolAdmissionResult(MempoolAdmissionResult.Status.CONFLICT, txHash, null,
                             List.of(), "regular input is already claimed by " + spender + ": " + input.txHash() + "#"
-                                    + input.index(), localVerdict(s, owned, origin));
+                                    + input.index(), refusalVerdict(s, owned, origin, refusalVerdict));
                 }
             }
             Set<String> parents = s.indexes().parentsOf(projection);
@@ -385,13 +398,15 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
     }
 
     /**
-     * Under the lane: the engine's verdict on a local transaction the mempool refuses before validation (DUPLICATE,
-     * CONFLICT), over the published overlay, so a local client gets cardano-node's answer. That overlay is the UTxO
-     * as cardano-node's mempool sees it (Conway/Rules/Mempool.hs:110-120): a duplicate or a conflict on every input
-     * is ConwayMempoolFailure only, a conflict on some inputs is BadInputsUTxO for those. Peers get no verdict.
+     * Under the lane, when {@code wanted}: the engine's verdict on a node-to-client transaction the mempool refuses
+     * before validation (DUPLICATE, CONFLICT), over the published overlay, so a local client gets cardano-node's
+     * answer. That overlay is the UTxO as cardano-node's mempool sees it (Conway/Rules/Mempool.hs:110-120): a
+     * duplicate or a conflict on every input is ConwayMempoolFailure only, a conflict on some inputs is BadInputsUTxO
+     * for those.
      */
-    private List<LedgerFailure> localVerdict(MempoolLedgerState s, byte[] owned, TxValidationRequest.Origin origin) {
-        if (origin != TxValidationRequest.Origin.LOCAL) {
+    private List<LedgerFailure> refusalVerdict(MempoolLedgerState s, byte[] owned, TxValidationRequest.Origin origin,
+                                               boolean wanted) {
+        if (!wanted) {
             return List.of();
         }
         MempoolBase base = s.base().retain();

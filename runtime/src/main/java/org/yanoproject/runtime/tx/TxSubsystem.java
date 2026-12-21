@@ -494,19 +494,20 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     @Override
     public String admitTransaction(byte[] txCbor, String origin) {
-        return admissionResult(admission(txCbor, origin));
+        return admissionResult(admission(txCbor, origin, false));
     }
 
     @Override
     public String admitLocalTransaction(byte[] txCbor, String origin) {
-        MempoolAdmissionResult admission = admission(txCbor, origin);
+        MempoolAdmissionResult admission = admission(txCbor, origin, true);
         if (admission.status() == MempoolAdmissionResult.Status.DUPLICATE) {
             throw new MempoolAdmissionException(admission);
         }
         return admissionResult(admission);
     }
 
-    private MempoolAdmissionResult admission(byte[] txCbor, String origin) {
+    /** @param refusalVerdict a DUPLICATE or CONFLICT also carries the engine's verdict (ledger-state mempool only) */
+    private MempoolAdmissionResult admission(byte[] txCbor, String origin, boolean refusalVerdict) {
         var readLock = admissionGate.readLock();
         readLock.lock();
         try {
@@ -516,7 +517,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
             if (ledger != null) {
                 // ADR-056 §6: admission reads only the published mempool state's own snapshot (no per-admission
                 // snapshot, never the gate); the validation event's default listener validates in its scope.
-                return admitLedger(ledger, txCbor, eventOrigin);
+                return admitLedger(ledger, txCbor, eventOrigin, refusalVerdict);
             }
             EngineAdmission engines = engineAdmission;
             if (engines == null) {
@@ -562,8 +563,9 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
                 acceptedListener(eventOrigin));
     }
 
-    private MempoolAdmissionResult admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin) {
-        return ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin),
+    private MempoolAdmissionResult admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin,
+                                               boolean refusalVerdict) {
+        return ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin), refusalVerdict,
                 validationCallback(eventOrigin), admissionLimits(), acceptedListener(eventOrigin));
     }
 
