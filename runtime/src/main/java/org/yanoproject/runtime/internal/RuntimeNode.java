@@ -142,6 +142,7 @@ import org.yanoproject.p2p.peer.LocalBindAddressResolver;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.runtime.server.ServeSubsystem;
 import org.yanoproject.runtime.server.local.LocalServeSubsystem;
+import org.yanoproject.runtime.server.local.YanoLocalStateProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationCustomizer;
 import org.yanoproject.runtime.sync.validation.LedgerStateHeaderValidationLedgerViewProvider;
@@ -174,6 +175,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -447,7 +449,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 n2cSocketPath.isEmpty() ? null : Path.of(n2cSocketPath),
                 protocolMagic,
                 chainState,
-                null,
+                localStateProvider(protocolMagic),
                 null,
                 null);
 
@@ -840,6 +842,21 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
      */
     public java.util.Optional<RocksDbAccess> chainstateRocksAccess() {
         return java.util.Optional.ofNullable(rocksDbAccessOrNull());
+    }
+
+    private YanoLocalStateProvider localStateProvider(long protocolMagic) {
+        return new YanoLocalStateProvider(this::getCanonicalStateGate, chainState, new YanoLocalStateProvider.Sources(
+                protocolMagic,
+                () -> resolvedGenesisTimestamp > 0
+                        ? Instant.ofEpochMilli(resolvedGenesisTimestamp)
+                        : Instant.parse(genesisConfig.getSystemStart()),
+                () -> YanoLocalStateProvider.eraBounds(genesisConfig, eraMetadataStoreOrNull()),
+                epoch -> getDefaultAccountStateStore()
+                        .map(DefaultAccountStateStore::getParamTracker)
+                        .filter(EpochParamTracker::isEnabled)
+                        .map(tracker -> tracker.getResolvedParams(epoch))
+                        .orElse(null),
+                this::getUtxoState));
     }
 
     private EraMetadataStore eraMetadataStoreOrNull() {
