@@ -44,6 +44,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -300,6 +301,24 @@ class YanoLocalStateProviderTest {
                     .isEqualTo(new AcquireResult.Failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD));
         } finally {
             held.forEach(LedgerSnapshot::close);
+        }
+    }
+
+    @Test
+    void aFailureTakingTheSnapshotGivesBackTheSessionPlace() {
+        AtomicInteger failures = new AtomicInteger(20);
+        YanoLocalStateProvider flaky = new YanoLocalStateProvider(() -> {
+            if (failures.getAndDecrement() > 0) {
+                throw new IllegalStateException("gate not ready");
+            }
+            return gate;
+        }, chain, sources);
+
+        for (int i = 0; i < 20; i++) {
+            assertThatThrownBy(() -> flaky.acquire(new AcquireTarget.VolatileTip())).hasMessage("gate not ready");
+        }
+        try (LedgerSnapshot snapshot = acquired(flaky.acquire(new AcquireTarget.VolatileTip()))) {
+            assertThat(snapshot.blockNo()).isEqualTo(OptionalLong.of(2));
         }
     }
 

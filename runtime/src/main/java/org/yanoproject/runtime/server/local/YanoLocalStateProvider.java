@@ -94,7 +94,13 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
             log.warn("Local state query acquire refused: {} sessions already hold a ledger snapshot", MAX_SESSIONS);
             return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
         }
-        Lookup<CanonicalSnapshot> acquired = gate.get().acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY);
+        Lookup<CanonicalSnapshot> acquired;
+        try {
+            acquired = gate.get().acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY);
+        } catch (RuntimeException | Error e) {
+            sessions.release();
+            throw e;
+        }
         if (!(acquired instanceof Lookup.Present<CanonicalSnapshot>(CanonicalSnapshot snapshot))) {
             sessions.release();
             log.warn("Local state query acquire failed: {}", ((Lookup.Unavailable<?>) acquired).reason());
