@@ -91,6 +91,10 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
         return Era.valueOf(Collections.max(starts.keySet()).name());
     }
 
+    /**
+     * From the era starts recorded so far: a hard fork scheduled but not yet enacted is not modelled, so the tip's era
+     * keeps its safe-zone bound until the new era's first block is stored.
+     */
     @Override
     public List<EraSummary> interpreter() {
         EraBoundsInput genesis = sources.eraBounds().get();

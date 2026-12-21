@@ -42,8 +42,9 @@ import java.util.function.Supplier;
  * When no snapshot can be taken (the canonical gate has no snapshot source, or {@code yano.utxo.applyAsync=true}
  * leaves the UTxO store without a consistent read), every acquire fails with {@code AcquireFailurePointTooOld}: the
  * node holds no ledger state it can serve at any point. The reason is logged. The same failure answers an acquire
- * when the tip's epoch has no tracked protocol parameters (they are resolved at acquire, for the epoch of the tip's
- * slot, so every query of the session sees the same ones) and when {@link #MAX_SESSIONS} sessions already hold a
+ * when the tip's epoch has no tracked protocol parameters, as on every acquire while
+ * {@code yano.epoch-params.tracking-enabled} is off (they are resolved at acquire, for the epoch of the tip's slot, so
+ * every query of the session sees the same ones), and when {@link #MAX_SESSIONS} sessions already hold a
  * snapshot.
  */
 public final class YanoLocalStateProvider implements LocalStateProvider {

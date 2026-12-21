@@ -55,6 +55,15 @@ The socket uses the node's protocol magic and serves four mini-protocols:
 
 The server runs whether or not `yano.server.enabled` is set. On macOS, Docker Desktop cannot pass a Unix socket from the host into a container: run a containerised client on Linux, or in the same container or VM as Yano.
 
+**Socket permissions.** Yano creates the socket file with the permissions of its process umask, as cardano-node does. A client running as another user, such as a sidecar container with its own uid, gets a permission error on connect: run the client as the same user or group (in Kubernetes, a shared `fsGroup`), or loosen the umask Yano starts with.
+
+**Local state queries need tracked protocol parameters.** Every acquire resolves the protocol parameters of the tip's epoch from the epoch-parameter tracker, which needs `yano.account-state.enabled` and `yano.epoch-params.tracking-enabled`. Both are on in the bundled configuration; bootstrap mode turns them off. Without them, every acquire fails with `AcquireFailurePointTooOld`.
+
+**What a query reads.** Queries answer from the snapshot taken at acquire, with two exceptions:
+
+- `GetUTxOByAddress` reads the live UTxO store, so it can already reflect blocks applied after the acquire. It returns every output at the address, as cardano-node does.
+- The era history (`GetInterpreter`) and the current era come from the era starts Yano has recorded. A hard fork that is scheduled but not yet enacted is not reflected: the tip's era keeps the safe-zone bound it has while no transition is known, where cardano-node already ends it at the fork's epoch. The new era appears once its first block is stored.
+
 **Pruned block bodies.** With `yano.chain.block-body-prune-depth` set, a point whose block body has been pruned is not offered to chain-sync clients: finding an intersection at it answers `IntersectNotFound`. A client that follows the chain must start from a point whose body Yano still stores, such as the tip.
 
 ## Find every documented setting
