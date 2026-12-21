@@ -20,9 +20,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -180,6 +182,46 @@ class YanoTxMonitorProviderTest {
         publish(new MemPoolTransactionReceivedEvent(tx));
 
         assertThat(waiter.get(5, TimeUnit.SECONDS).txs()).hasSize(1);
+    }
+
+    @Test
+    void aBurstOfEventsCollapsesIntoOneRead() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        YanoTxMonitorProvider counted = new YanoTxMonitorProvider(() -> {
+            reads.incrementAndGet();
+            return List.copyOf(mempool);
+        }, tip::get, () -> CAPACITY, bus, scheduler);
+        counted.start();
+        try {
+            MempoolSnapshot before = counted.current();
+            CompletableFuture<MempoolSnapshot> waiter = counted.changedAfter(before.version());
+            CountDownLatch release = new CountDownLatch(1);
+            scheduler.execute(() -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            reads.set(0);
+
+            MemPoolTransaction tx = tx(1, 50);
+            mempool.add(tx);
+            for (int i = 0; i < 1000; i++) {
+                publish(new MemPoolTransactionReceivedEvent(tx));
+            }
+            release.countDown();
+
+            assertThat(waiter.get(5, TimeUnit.SECONDS).version()).isEqualTo(before.version() + 1);
+            CompletableFuture<Void> drained = new CompletableFuture<>();
+            scheduler.execute(() -> drained.complete(null));
+            drained.get(5, TimeUnit.SECONDS);
+            // One coalesced pass, and at most one periodic check besides it.
+            assertThat(reads.get()).isBetween(1, 2);
+            assertThat(counted.current().version()).isEqualTo(before.version() + 1);
+        } finally {
+            counted.stop();
+        }
     }
 
     private void publish(Event event) {

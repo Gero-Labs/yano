@@ -24,6 +24,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -56,6 +57,7 @@ public final class YanoTxMonitorProvider implements LocalTxMonitorProvider {
 
     /** The latest snapshot and the future its successor completes; replaced as a whole. */
     private volatile State state = new State(null, CompletableFuture.failedFuture(notRunning()));
+    private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private List<SubscriptionHandle> subscriptions = List.of();
     private ScheduledFuture<?> periodicCheck;
     private boolean running;
@@ -87,14 +89,15 @@ public final class YanoTxMonitorProvider implements LocalTxMonitorProvider {
         if (running) {
             return;
         }
+        // Scheduled first: a rejected schedule leaves the provider stopped with nothing to undo.
+        periodicCheck = scheduler.scheduleWithFixedDelay(this::refreshQuietly,
+                PERIODIC_CHECK_MILLIS, PERIODIC_CHECK_MILLIS, TimeUnit.MILLISECONDS);
         running = true;
         state = new State(state.snapshot(), new CompletableFuture<>());
         subscriptions = List.of(
                 subscribe(MemPoolTransactionReceivedEvent.class),
                 subscribe(BlockAppliedEvent.class),
                 subscribe(TipChangedEvent.class));
-        periodicCheck = scheduler.scheduleWithFixedDelay(this::refreshQuietly,
-                PERIODIC_CHECK_MILLIS, PERIODIC_CHECK_MILLIS, TimeUnit.MILLISECONDS);
         refresh();
     }
 
@@ -138,6 +141,7 @@ public final class YanoTxMonitorProvider implements LocalTxMonitorProvider {
             // A word32 on the wire; a configured capacity beyond that is reported as the largest word32.
             long capacity = Math.min(capacityBytes.getAsLong(), WORD32_MAX);
             MempoolSnapshot previous = state.snapshot();
+            // The ids are compared in place; the served list is built only when something changed.
             if (previous != null && previous.slot() == slot && previous.capacityBytes() == capacity
                     && sameTransactions(previous.txs(), txs)) {
                 return previous;
@@ -176,11 +180,21 @@ public final class YanoTxMonitorProvider implements LocalTxMonitorProvider {
         return eventBus.subscribe(type, ctx -> scheduleRefresh(), SubscriptionOptions.builder().build());
     }
 
-    /** Runs on the publisher's thread: never reads the mempool here and never throws into the publisher. */
+    /**
+     * Runs on the publisher's thread: never reads the mempool here and never throws into the publisher. A burst of
+     * events collapses into one queued pass, which reads the mempool as it is when the pass runs.
+     */
     private void scheduleRefresh() {
+        if (!refreshQueued.compareAndSet(false, true)) {
+            return;
+        }
         try {
-            scheduler.execute(this::refreshQuietly);
+            scheduler.execute(() -> {
+                refreshQueued.set(false);
+                refreshQuietly();
+            });
         } catch (RejectedExecutionException e) {
+            refreshQueued.set(false);
             log.debug("Tx monitor refresh not scheduled: {}", e.toString());
         }
     }

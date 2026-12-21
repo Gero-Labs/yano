@@ -72,10 +72,10 @@ public final class LocalServeSubsystem implements Subsystem {
         });
         LocalNodeServer local = new LocalNodeServer(socketPath, protocolMagic,
                 new N2CProviders(new ServedChain(chain), state, submit, monitor, executor));
-        if (monitor != null) {
-            monitor.start();
-        }
         try {
+            if (monitor != null) {
+                monitor.start();
+            }
             local.start();
         } catch (RuntimeException e) {
             if (monitor != null) {

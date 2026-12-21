@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.api.events.MemPoolTransactionReceivedEvent;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.events.PropagatingEventBus;
 
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Timeout(30)
 class LocalServeSubsystemTest {
@@ -152,6 +154,25 @@ class LocalServeSubsystemTest {
             subsystem.stop();
 
             assertThat(waiter).isCancelled();
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void aMonitorThatFailsToStartIsStoppedAgain() {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try (PropagatingEventBus bus = new PropagatingEventBus()) {
+            InMemoryChainState chain = new InMemoryChainState();
+            YanoTxMonitorProvider monitor = new YanoTxMonitorProvider(() -> {
+                throw new IllegalStateException("mempool unavailable");
+            }, chain::getTip, () -> 1024, bus, scheduler);
+            subsystem = new LocalServeSubsystem(dir.resolve("n.sock"), MAGIC, chain, null, null, monitor);
+
+            assertThatThrownBy(subsystem::start).hasMessage("mempool unavailable");
+
+            assertThat(subsystem.isRunning()).isFalse();
+            assertThat(bus.subscribers(MemPoolTransactionReceivedEvent.class)).isEmpty();
         } finally {
             scheduler.shutdownNow();
         }
