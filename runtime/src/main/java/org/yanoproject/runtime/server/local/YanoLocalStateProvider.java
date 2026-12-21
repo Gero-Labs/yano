@@ -39,7 +39,7 @@ import java.util.function.Supplier;
  *       {@code AcquireFailurePointNotOnChain} when the chain does not hold it, else {@code AcquireFailurePointTooOld};</li>
  *   <li>the immutable tip, k blocks behind the canonical tip, always fails with {@code AcquireFailurePointTooOld}.</li>
  * </ul>
- * When no snapshot can be taken (the canonical gate has no snapshot source, or {@code yano.utxo.apply-async=true}
+ * When no snapshot can be taken (the canonical gate has no snapshot source, or {@code yano.utxo.applyAsync=true}
  * leaves the UTxO store without a consistent read), every acquire fails with {@code AcquireFailurePointTooOld}: the
  * node holds no ledger state it can serve at any point. The reason is logged. The same failure answers an acquire
  * when the tip's epoch has no tracked protocol parameters (they are resolved at acquire, for the epoch of the tip's
