@@ -8,6 +8,8 @@ import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.Rollbackwar
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2CVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import com.bloxbean.cardano.yaci.core.storage.ChainState;
+import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -15,6 +17,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
@@ -23,6 +27,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,6 +99,30 @@ class LocalServeSubsystemTest {
     }
 
     @Test
+    void prunedFirstBlockClosesConnectionOnRequestNext() throws Exception {
+        PrunableChain chain = new PrunableChain(2);
+        chain.prune(1);
+        SocketChannel connection = startAndIntersectAtOrigin(chain);
+
+        send(connection, REQUEST_NEXT);
+
+        assertThat(connection.read(ByteBuffer.allocate(1))).as("the server closes the connection").isEqualTo(-1);
+    }
+
+    @Test
+    void successorPrunedAfterASentBlockClosesConnection() throws Exception {
+        PrunableChain chain = new PrunableChain(2);
+        SocketChannel connection = startAndIntersectAtOrigin(chain);
+        send(connection, REQUEST_NEXT);
+        assertThat(rollForwardBlock(read(connection), 7)).isEqualTo(storedBlock(1));
+        chain.prune(2);
+
+        send(connection, REQUEST_NEXT);
+
+        assertThat(connection.read(ByteBuffer.allocate(1))).as("the server closes the connection").isEqualTo(-1);
+    }
+
+    @Test
     void offWhenSocketPathEmpty() throws Exception {
         subsystem = new LocalServeSubsystem(null, MAGIC, new InMemoryChainState(), null, null, null);
         subsystem.start();
@@ -103,12 +133,73 @@ class LocalServeSubsystemTest {
         }
     }
 
+    private SocketChannel startAndIntersectAtOrigin(ChainState chain) throws IOException {
+        Path socket = dir.resolve("n.sock");
+        subsystem = new LocalServeSubsystem(socket, MAGIC, chain, null, null, null);
+        subsystem.start();
+        SocketChannel connection = connect(socket);
+        send(connection, new FindIntersect(new Point[]{Point.ORIGIN}).serialize());
+        assertThat(IntersectFoundSerializer.INSTANCE.deserialize(read(connection)).getPoint())
+                .isEqualTo(Point.ORIGIN);
+        send(connection, REQUEST_NEXT);
+        assertThat(RollbackwardSerializer.INSTANCE.deserialize(read(connection)).getPoint())
+                .isEqualTo(Point.ORIGIN);
+        return connection;
+    }
+
     private SocketChannel connect(Path socket) throws IOException {
         SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(socket));
         connections.add(channel);
         send(channel, 0, new ProposedVersions(N2CVersionTableConstant.v17ToV23(MAGIC)).serialize());
         assertThat(read(channel)[1]).as("MsgAcceptVersion").isEqualTo((byte) 1);
         return channel;
+    }
+
+    /** Blocks 1..n in slots 10n, whose bodies can be pruned afterwards: the index keeps the point, the body is gone. */
+    private static final class PrunableChain implements ChainState {
+        private final InMemoryChainState chain = new InMemoryChainState();
+        private final Set<String> pruned = ConcurrentHashMap.newKeySet();
+        private final ChainState view = (ChainState) Proxy.newProxyInstance(
+                ChainState.class.getClassLoader(), new Class<?>[]{ChainState.class}, (proxy, method, args) -> {
+                    if ((method.getName().equals("getBlock") || method.getName().equals("hasBlock"))
+                            && pruned.contains(HexUtil.encodeHexString((byte[]) args[0]))) {
+                        return method.getReturnType() == boolean.class ? (Object) false : null;
+                    }
+                    try {
+                        return method.invoke(chain, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+
+        PrunableChain(int blocks) {
+            for (int n = 1; n <= blocks; n++) {
+                chain.storeBlock(hash(n), (long) n, 10L * n, storedBlock(n));
+            }
+        }
+
+        void prune(int n) {
+            pruned.add(HexUtil.encodeHexString(hash(n)));
+        }
+
+        @Override public void storeBlock(byte[] h, Long n, Long s, byte[] b) { view.storeBlock(h, n, s, b); }
+        @Override public byte[] getBlock(byte[] h) { return view.getBlock(h); }
+        @Override public boolean hasBlock(byte[] h) { return view.hasBlock(h); }
+        @Override public void storeBlockHeader(byte[] h, Long n, Long s, byte[] b) { view.storeBlockHeader(h, n, s, b); }
+        @Override public byte[] getBlockHeader(byte[] h) { return view.getBlockHeader(h); }
+        @Override public byte[] getBlockByNumber(Long n) { return view.getBlockByNumber(n); }
+        @Override public byte[] getBlockHeaderByNumber(Long n) { return view.getBlockHeaderByNumber(n); }
+        @Override public Point findNextBlock(Point p) { return view.findNextBlock(p); }
+        @Override public Point findNextBlockHeader(Point p) { return view.findNextBlockHeader(p); }
+        @Override public List<Point> findBlocksInRange(Point a, Point b) { return view.findBlocksInRange(a, b); }
+        @Override public Point findLastPointAfterNBlocks(Point p, long n) { return view.findLastPointAfterNBlocks(p, n); }
+        @Override public boolean hasPoint(Point p) { return view.hasPoint(p); }
+        @Override public Point getFirstBlock() { return view.getFirstBlock(); }
+        @Override public Long getBlockNumberBySlot(Long s) { return view.getBlockNumberBySlot(s); }
+        @Override public Long getSlotByBlockNumber(Long n) { return view.getSlotByBlockNumber(n); }
+        @Override public void rollbackTo(Long s) { view.rollbackTo(s); }
+        @Override public ChainTip getTip() { return view.getTip(); }
+        @Override public ChainTip getHeaderTip() { return view.getHeaderTip(); }
     }
 
     /** An indefinite-length array {@code [6, h'n n n']}: never the canonical form, so a re-encode would show. */
