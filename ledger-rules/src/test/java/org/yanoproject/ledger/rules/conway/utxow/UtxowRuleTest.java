@@ -34,6 +34,7 @@ import org.yanoproject.ledger.rules.ValidatedTx;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.fixtures.conformance.Covers;
 import org.yanoproject.ledger.rules.fixtures.tx.ConwayTxBuilder;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
@@ -48,6 +49,7 @@ import org.yanoproject.ledger.rules.view.model.DRepState;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.yanoproject.ledger.rules.conway.EngineTestSupport.run;
@@ -209,6 +211,8 @@ class UtxowRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.signers = List.of(TestKey.DEV_AA);
         assertThat(run(spec)).containsExactly("UTXOW.MissingVKeyWitnessesUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(
+                new PredicatePayload.MissingVKeyWitnesses(new TreeSet<>(List.of(TestKey.DEV_42.keyHash()))));
     }
 
     /** A Byron input is witnessed by a bootstrap witness whose key hash is the address root. */

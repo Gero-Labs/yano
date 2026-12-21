@@ -145,7 +145,10 @@ class EngineAdmissionTest {
         assertThatThrownBy(() -> subsystem.admitTransaction(tx(new Outpoint("aa".repeat(32), 0), 1_000_000),
                 "txsubmission"))
                 .isInstanceOf(TransactionValidationException.class)
-                .hasMessageContaining("UTXO.BadInputsUTxO");
+                .hasMessageContaining("UTXO.BadInputsUTxO")
+                .satisfies(e -> assertThat(((TransactionValidationException) e).getLedgerFailures())
+                        .as("the engine's typed failures ride along with the listener's rejections")
+                        .extracting(LedgerFailure::qualifiedName).containsExactly("UTXO.BadInputsUTxO"));
         assertThat(gate.liveSnapshotCount()).as("only the published base").isEqualTo(1);
         assertThat(released.get()).isZero();
     }

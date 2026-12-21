@@ -3,6 +3,8 @@ package org.yanoproject.ledger.rules.conway.utxo;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.ruleset.PayloadCheck;
 import org.yanoproject.ledger.rules.conway.ruleset.PredicateCheck;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.LedgerValue;
@@ -45,20 +47,19 @@ public final class UtxoChecks {
     }
 
     /** :359 {@code ininterval slot (txvld txb)} (Allegra/Rules/Utxo.hs:230-240): {@code lower <= slot < upper}. */
-    public static final class OutsideValidityInterval extends PredicateCheck<UtxoSubject> {
+    public static final class OutsideValidityInterval extends PayloadCheck<UtxoSubject> {
 
         public OutsideValidityInterval() {
             super(ConwayPredicate.OUTSIDE_VALIDITY_INTERVAL);
         }
 
         @Override
-        protected String detail(UtxoSubject s) {
+        protected PredicatePayload payload(UtxoSubject s) {
             BigInteger lower = s.raw().validityStart();
             BigInteger upper = s.raw().ttl();
             BigInteger now = BigInteger.valueOf(s.slot());
             boolean inside = (lower == null || lower.compareTo(now) <= 0) && (upper == null || now.compareTo(upper) < 0);
-            return inside ? null : "ValidityInterval {invalidBefore = " + bound(lower) + ", invalidHereafter = "
-                    + bound(upper) + "} (SlotNo " + s.slot() + ")";
+            return inside ? null : new PredicatePayload.OutsideValidityInterval(lower, upper, s.slot());
         }
     }
 
@@ -100,17 +101,17 @@ public final class UtxoChecks {
     }
 
     /** :371 {@code feesOK} part 1 (Babbage/Rules/Utxo.hs:168-194): {@code minfee pp tx ≤ txfee txb}. */
-    public static final class FeeTooSmall extends PredicateCheck<UtxoSubject> {
+    public static final class FeeTooSmall extends PayloadCheck<UtxoSubject> {
 
         public FeeTooSmall() {
             super(ConwayPredicate.FEE_TOO_SMALL);
         }
 
         @Override
-        protected String detail(UtxoSubject s) {
+        protected PredicatePayload payload(UtxoSubject s) {
             BigInteger minFee = MinFee.of(s.ctx());
             return minFee.compareTo(s.raw().fee()) <= 0 ? null
-                    : "Mismatch {mismatchSupplied = Coin " + s.raw().fee() + ", mismatchExpected = Coin " + minFee + "}";
+                    : new PredicatePayload.FeeTooSmall(s.raw().fee(), minFee);
         }
     }
 
@@ -222,31 +223,32 @@ public final class UtxoChecks {
     }
 
     /** :375 {@code (spendInputs ∪ collInputs ∪ refInputs) ⊆ dom utxo} (Shelley/Rules/Utxo.hs:461-472). */
-    public static final class BadInputs extends PredicateCheck<UtxoSubject> {
+    public static final class BadInputs extends PayloadCheck<UtxoSubject> {
 
         public BadInputs() {
             super(ConwayPredicate.BAD_INPUTS);
         }
 
         @Override
-        protected String detail(UtxoSubject s) {
-            List<TxInRef> bad = s.raw().allInputs().stream().filter(in -> s.ctx().utxo(in).isEmpty()).toList();
-            return bad.isEmpty() ? null : bad.toString();
+        protected PredicatePayload payload(UtxoSubject s) {
+            SortedSet<TxInRef> bad = new TreeSet<>(s.raw().allInputs());
+            bad.removeIf(in -> s.ctx().utxo(in).isPresent());
+            return bad.isEmpty() ? null : new PredicatePayload.BadInputs(bad);
         }
     }
 
     /** :378 {@code consumed = produced}, with the pre-certificate certState (Shelley/Rules/Utxo.hs:506-522). */
-    public static final class ValueNotConserved extends PredicateCheck<UtxoSubject> {
+    public static final class ValueNotConserved extends PayloadCheck<UtxoSubject> {
 
         public ValueNotConserved() {
             super(ConwayPredicate.VALUE_NOT_CONSERVED);
         }
 
         @Override
-        protected String detail(UtxoSubject s) {
+        protected PredicatePayload payload(UtxoSubject s) {
             ValueBalance.Balance balance = ValueBalance.of(s.ctx());
-            return balance.conserved() ? null : "Mismatch {mismatchSupplied = " + balance.consumed()
-                    + ", mismatchExpected = " + balance.produced() + "}";
+            return balance.conserved() ? null
+                    : new PredicatePayload.ValueNotConserved(balance.consumed(), balance.produced());
         }
     }
 
@@ -369,18 +371,17 @@ public final class UtxoChecks {
     }
 
     /** :406 {@code txsize tx ≤ maxTxSize} (static; Shelley/Rules/Utxo.hs:563-578; size: RawTransaction#size). */
-    public static final class MaxTxSize extends PredicateCheck<UtxoSubject> {
+    public static final class MaxTxSize extends PayloadCheck<UtxoSubject> {
 
         public MaxTxSize() {
             super(ConwayPredicate.MAX_TX_SIZE);
         }
 
         @Override
-        protected String detail(UtxoSubject s) {
+        protected PredicatePayload payload(UtxoSubject s) {
             BigInteger size = BigInteger.valueOf(s.raw().size());
             BigInteger max = s.pp().maxTxSize();
-            return size.compareTo(max) <= 0 ? null
-                    : "Mismatch {mismatchSupplied = " + size + ", mismatchExpected = " + max + "}";
+            return size.compareTo(max) <= 0 ? null : new PredicatePayload.MaxTxSize(size, max);
         }
     }
 
@@ -420,10 +421,6 @@ public final class UtxoChecks {
     static String describe(RawOutput out) {
         return (out.collateralReturn() ? "collateral return" : "output " + out.index()) + " "
                 + HexUtil.encodeHexString(out.address()) + " " + out.value();
-    }
-
-    private static String bound(BigInteger slot) {
-        return slot == null ? "SNothing" : "SJust (SlotNo " + slot + ")";
     }
 
     private static String network(int id) {

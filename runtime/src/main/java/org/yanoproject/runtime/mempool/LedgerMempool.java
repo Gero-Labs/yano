@@ -432,15 +432,17 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                 return result(MempoolAdmissionResult.Status.CATCHING_UP, txHash,
                         "ledger state unavailable for validation; retry later");
             }
+            List<LedgerFailure> engineFailures = outcome instanceof TxValidationOutcome.Invalid invalid
+                    ? invalid.failures() : List.of();
             if (rejections != null && !rejections.isEmpty()) {
                 ledgerRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
-                        rejections, "ledger validation rejected transaction");
+                        rejections, "ledger validation rejected transaction", engineFailures);
             }
-            if (outcome instanceof TxValidationOutcome.Invalid invalid) {
+            if (!engineFailures.isEmpty()) {
                 ledgerRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
-                        rejections(invalid), "ledger validation rejected transaction");
+                        rejections(engineFailures), "ledger validation rejected transaction", engineFailures);
             }
             TxValidationOutcome.Valid valid = (TxValidationOutcome.Valid) outcome;
             OverlayLedgerView next;
@@ -501,9 +503,9 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                         .allMatch(r -> LedgerFailure.LEDGER_STATE_UNAVAILABLE.equals(r.source())));
     }
 
-    private static List<VetoableEvent.Rejection> rejections(TxValidationOutcome.Invalid invalid) {
+    private static List<VetoableEvent.Rejection> rejections(List<LedgerFailure> failures) {
         List<VetoableEvent.Rejection> out = new ArrayList<>();
-        for (LedgerFailure failure : invalid.failures()) {
+        for (LedgerFailure failure : failures) {
             ValidationError error = failure.toValidationError();
             out.add(new VetoableEvent.Rejection(error.rule(), error.message()));
         }

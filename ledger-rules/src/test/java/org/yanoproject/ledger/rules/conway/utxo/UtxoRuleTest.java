@@ -14,7 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.fixtures.PublicNetworkTransactions;
 import org.yanoproject.ledger.rules.fixtures.conformance.Covers;
 import org.yanoproject.ledger.rules.fixtures.tx.BuiltTx;
@@ -27,8 +29,10 @@ import org.yanoproject.ledger.rules.view.Lookup;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.yanoproject.ledger.rules.conway.EngineTestSupport.payloads;
 import static org.yanoproject.ledger.rules.conway.EngineTestSupport.run;
 
 /**
@@ -65,10 +69,14 @@ class UtxoRuleTest {
         TxSpec expired = MutationWorld.simpleSpec();
         expired.ttl = MutationWorld.SLOT;
         assertThat(run(expired)).containsExactly("UTXO.OutsideValidityIntervalUTxO");
+        assertThat(payloads(expired)).containsExactly(new PredicatePayload.OutsideValidityInterval(null,
+                BigInteger.valueOf(MutationWorld.SLOT), MutationWorld.SLOT));
 
         TxSpec early = MutationWorld.simpleSpec();
         early.validityStart = MutationWorld.SLOT + 1;
         assertThat(run(early)).containsExactly("UTXO.OutsideValidityIntervalUTxO");
+        assertThat(payloads(early)).containsExactly(new PredicatePayload.OutsideValidityInterval(
+                BigInteger.valueOf(MutationWorld.SLOT + 1), BigInteger.valueOf(early.ttl), MutationWorld.SLOT));
 
         TxSpec edges = MutationWorld.simpleSpec();
         edges.validityStart = MutationWorld.SLOT;
@@ -107,6 +115,9 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.feeAdjust = BigInteger.ONE.negate(); // the builder's change takes the lovelace, so the value balances
         assertThat(run(spec)).containsExactly("UTXO.FeeTooSmallUTxO");
+        PredicatePayload.FeeTooSmall fee = (PredicatePayload.FeeTooSmall) payloads(spec).getFirst();
+        assertThat(fee.expected().subtract(fee.supplied())).as("the minimum is one lovelace more")
+                .isEqualTo(BigInteger.ONE);
 
         TxSpec script = MutationWorld.scriptSpec();
         script.feeAdjust = BigInteger.ONE.negate();
@@ -173,6 +184,8 @@ class UtxoRuleTest {
         TxSpec spending = MutationWorld.simpleSpec();
         spending.inputs.add(phantom('9'));
         assertThat(run(spending)).containsExactly("UTXO.BadInputsUTxO");
+        assertThat(payloads(spending)).containsExactly(
+                new PredicatePayload.BadInputs(new TreeSet<>(List.of(new TxInRef("9".repeat(64), 0)))));
 
         TxSpec reference = MutationWorld.simpleSpec();
         reference.referenceInputs.add(phantom('0'));
@@ -189,6 +202,9 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.changeAdjust = BigInteger.ONE;
         assertThat(run(spec)).containsExactly("UTXO.ValueNotConservedUTxO");
+        PredicatePayload.ValueNotConserved value = (PredicatePayload.ValueNotConserved) payloads(spec).getFirst();
+        assertThat(value.produced().coin().subtract(value.consumed().coin())).as("one lovelace more is produced")
+                .isEqualTo(BigInteger.ONE);
     }
 
     @Test
@@ -325,6 +341,8 @@ class UtxoRuleTest {
         assertThat(EngineTestSupport.names(validateWithMaxTxSize(tx, size))).containsExactly("Valid");
         assertThat(EngineTestSupport.names(validateWithMaxTxSize(tx, size - 1)))
                 .containsExactly("UTXO.MaxTxSizeUTxO");
+        assertThat(EngineTestSupport.payloads(validateWithMaxTxSize(tx, size - 1))).containsExactly(
+                new PredicatePayload.MaxTxSize(BigInteger.valueOf(size), BigInteger.valueOf(size - 1)));
     }
 
     @Test

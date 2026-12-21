@@ -578,7 +578,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     private String admissionResult(MempoolAdmissionResult admission) {
         if (admission.status() == MempoolAdmissionResult.Status.LEDGER_REJECTED) {
-            throw new TransactionValidationException(admission.rejections());
+            throw new TransactionValidationException(admission.rejections(), admission.ledgerFailures());
         }
         if (!admission.present()) {
             throw new MempoolAdmissionException(admission);

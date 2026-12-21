@@ -1,0 +1,141 @@
+package org.yanoproject.runtime.server.local;
+
+import com.bloxbean.cardano.yaci.core.protocol.localtx.server.LocalTxSubmissionProvider.SubmitResult;
+import com.bloxbean.cardano.yaci.events.api.VetoableEvent;
+import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
+import org.yanoproject.runtime.blockproducer.TransactionValidationException;
+import org.yanoproject.runtime.chain.MempoolAdmissionException;
+import org.yanoproject.runtime.chain.MempoolAdmissionResult;
+import org.yanoproject.runtime.tx.TransactionAdmission;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeSet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class YanoTxSubmissionProviderTest {
+    private static final byte[] TX = {(byte) 0x84, 0x01, 0x02, 0x03};
+    private static final String TX_HASH = "ab".repeat(32);
+
+    private final List<String> origins = new ArrayList<>();
+    private final List<String> forwarded = new ArrayList<>();
+
+    @Test
+    void acceptedIsAcceptedAndForwarded() {
+        YanoTxSubmissionProvider provider = provider(tx -> TX_HASH);
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
+        assertThat(origins).containsExactly(YanoTxSubmissionProvider.ORIGIN);
+        assertThat(forwarded).containsExactly(TX_HASH);
+    }
+
+    @Test
+    void validationFailureIsTheConwayApplyTxError() {
+        LedgerFailure badInputs = ConwayPredicate.BAD_INPUTS.failure(new PredicatePayload.BadInputs(
+                new TreeSet<>(List.of(new TxInRef("aa".repeat(32), 0)))));
+        LedgerFailure unmapped = ConwayPredicate.EX_UNITS_TOO_BIG.failure("too big");
+        List<LedgerFailure> failures = List.of(badInputs, unmapped);
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw new TransactionValidationException(failures.stream()
+                    .map(f -> new VetoableEvent.Rejection(f.constructor(), f.qualifiedName())).toList(), failures);
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.encode(failures)));
+        assertThat(forwarded).isEmpty();
+    }
+
+    /** A listener's rejection without a typed engine failure (a plugin, the legacy validator) goes out as text. */
+    @Test
+    void untypedValidationFailureIsMempoolFailureText() {
+        TransactionValidationException rejection = new TransactionValidationException(
+                List.of(new VetoableEvent.Rejection("plugin", "not on the allow list")));
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw rejection;
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.mempoolFailure(rejection.getMessage())));
+    }
+
+    @Test
+    void mempoolRejectionIsMempoolFailureText() {
+        MempoolAdmissionException conflict = new MempoolAdmissionException(new MempoolAdmissionResult(
+                MempoolAdmissionResult.Status.CONFLICT, TX_HASH, null, List.of(), "input already spent in mempool"));
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw conflict;
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.mempoolFailure(conflict.getMessage())));
+        assertThat(forwarded).isEmpty();
+    }
+
+    /** Admission answers a transaction it already holds with its hash, so the local client sees AcceptTx. */
+    @Test
+    void duplicateIsAcceptedAsAdmissionReportsIt() {
+        YanoTxSubmissionProvider provider = provider(tx -> TX_HASH);
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
+    }
+
+    @Test
+    void anotherEraIsRejectedWithoutAdmission() {
+        YanoTxSubmissionProvider provider = provider(tx -> TX_HASH);
+
+        assertThat(provider.submit(5, TX)).isEqualTo(new SubmitResult.Rejected(6, ApplyTxErrorEncoder.mempoolFailure(
+                "the node accepts Conway transactions only (era index 6), not era index 5")));
+        assertThat(origins).isEmpty();
+    }
+
+    @Test
+    void anUnexpectedAdmissionErrorIsMempoolFailureText() {
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw new IllegalStateException("transaction admission is stopped");
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.mempoolFailure("transaction admission is stopped")));
+    }
+
+    @Test
+    void aForwardingFailureKeepsTheAcceptance() {
+        YanoTxSubmissionProvider provider = new YanoTxSubmissionProvider(admission(tx -> TX_HASH), (hash, cbor) -> {
+            throw new IllegalStateException("no upstream");
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
+    }
+
+    private YanoTxSubmissionProvider provider(Admit admit) {
+        return new YanoTxSubmissionProvider(admission(admit), (hash, cbor) -> {
+            assertThat(cbor).isEqualTo(TX);
+            forwarded.add(hash);
+        });
+    }
+
+    private TransactionAdmission admission(Admit admit) {
+        return new TransactionAdmission() {
+            @Override
+            public String admitTransaction(byte[] txCbor, String origin) {
+                origins.add(origin);
+                return admit.admit(txCbor);
+            }
+
+            @Override
+            public int mempoolSize() {
+                return 0;
+            }
+        };
+    }
+
+    private interface Admit {
+        String admit(byte[] txCbor);
+    }
+}

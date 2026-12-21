@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
@@ -217,6 +218,8 @@ class LedgerMempoolTest {
         MempoolAdmissionResult alone = admit(mempool, b);
         assertThat(alone.status()).isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
         assertThat(alone.rejections()).anyMatch(r -> r.reason().contains("DELEG.StakeKeyNotRegisteredDELEG"));
+        assertThat(alone.ledgerFailures()).extracting(LedgerFailure::qualifiedName)
+                .contains("DELEG.StakeKeyNotRegisteredDELEG");
 
         accept(a);
         accept(b);

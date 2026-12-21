@@ -8,6 +8,8 @@ import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.conway.CheckLabel;
 import org.yanoproject.ledger.rules.conway.TransitionContext;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.ruleset.PayloadCheck;
 import org.yanoproject.ledger.rules.conway.ruleset.PredicateCheck;
 import org.yanoproject.ledger.rules.conway.ruleset.RuleUnit;
 import org.yanoproject.ledger.rules.conway.ruleset.UnitKind;
@@ -250,18 +252,18 @@ public final class UtxowChecks {
     }
 
     /** :369 {@code validateNeededWitnesses}: {@code witsVKeyNeeded ⊆ witsKeyHashes} (vkey and bootstrap witnesses). */
-    public static final class MissingVKeyWitnesses extends PredicateCheck<UtxowSubject> {
+    public static final class MissingVKeyWitnesses extends PayloadCheck<UtxowSubject> {
 
         public MissingVKeyWitnesses() {
             super(ConwayPredicate.MISSING_VKEY_WITNESSES);
         }
 
         @Override
-        protected String detail(UtxowSubject s) {
+        protected PredicatePayload payload(UtxowSubject s) {
             SortedSet<String> missing = WitnessNeeds.vkeysNeeded(s.ctx());
             s.raw().vkeyWitnesses().forEach(w -> missing.remove(w.keyHashHex()));
             s.raw().bootstrapWitnesses().forEach(w -> missing.remove(w.keyHashHex()));
-            return missing.isEmpty() ? null : set(missing);
+            return missing.isEmpty() ? null : new PredicatePayload.MissingVKeyWitnesses(missing);
         }
     }
 

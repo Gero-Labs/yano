@@ -143,6 +143,7 @@ import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.runtime.server.ServeSubsystem;
 import org.yanoproject.runtime.server.local.LocalServeSubsystem;
 import org.yanoproject.runtime.server.local.YanoLocalStateProvider;
+import org.yanoproject.runtime.server.local.YanoTxSubmissionProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationCustomizer;
 import org.yanoproject.runtime.sync.validation.LedgerStateHeaderValidationLedgerViewProvider;
@@ -450,7 +451,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 protocolMagic,
                 chainState,
                 localStateProvider(protocolMagic),
-                null,
+                new YanoTxSubmissionProvider(txSubsystem, this::forwardAcceptedTransaction),
                 null);
 
         Set<String> requiredPlugins = PluginRuntimeEnvironment.requiredBundles(this.runtimeOptions.globals());
@@ -2738,9 +2739,12 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (!isRunning.get()) {
             throw new IllegalStateException("Cannot submit transaction while node is not running");
         }
-        return txSubsystem.submitTransaction(
-                txCbor,
-                (txHash, acceptedTxCbor) -> syncSubsystem.submitTxBytes(txHash, acceptedTxCbor, TxBodyType.CONWAY));
+        return txSubsystem.submitTransaction(txCbor, this::forwardAcceptedTransaction);
+    }
+
+    /** Takes a transaction the mempool accepted from a local client (REST or the local socket) to the network. */
+    private void forwardAcceptedTransaction(String txHash, byte[] txCbor) {
+        syncSubsystem.submitTxBytes(txHash, txCbor, TxBodyType.CONWAY);
     }
 
     @Override

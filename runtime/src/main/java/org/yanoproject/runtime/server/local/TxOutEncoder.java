@@ -5,11 +5,11 @@ import org.yanoproject.api.utxo.model.AssetAmount;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
+import org.yanoproject.ledger.rules.conway.tx.LedgerValue;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 
-import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
-import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -28,13 +28,7 @@ import java.util.function.Function;
  *       patterns (:474-494), so they encode the same way.</li>
  *   <li>The address is its bytes as a byte string ({@code EncCBOR CompactAddr},
  *       libs/cardano-ledger-core/src/Cardano/Ledger/Address.hs:950-951).</li>
- *   <li>A value is its coin when it has no assets, else {@code [coin, multiAsset]}
- *       (eras/mary/impl/src/Cardano/Ledger/Mary/Value.hs:334-341). {@code MultiAsset} is a
- *       {@code Map PolicyID (Map AssetName Integer)} (:154-155), so its keys come in their {@code Ord} order: a policy
- *       id by its bytes, an asset name by {@code ShortByteString}'s order (:107-114), lexicographic and then by
- *       length, not CBOR's length-first canonical order. A map is written by {@code encodeMap}
- *       (libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:395-400, 428-436): a definite length
- *       up to 23 entries, indefinite above.</li>
+ *   <li>A value is a {@code MaryValue} ({@link LedgerCborWriter#value}).</li>
  *   <li>A datum is {@code [0, hash]} or {@code [1, tag24(bytes)]} with the datum's own bytes
  *       (libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/Data.hs:151-152, 231-235).</li>
  *   <li>A reference script is {@code encodeNestedCbor} of the script
@@ -45,16 +39,7 @@ import java.util.function.Function;
  * </ul>
  */
 public final class TxOutEncoder {
-    private static final int UNSIGNED = 0;
-    private static final int BYTES = 2;
-    private static final int ARRAY = 4;
-    private static final int MAP = 5;
-    private static final int TAG = 6;
     private static final int ENCODED_CBOR = 24;
-    private static final int INDEFINITE_MAP = 0xbf;
-    private static final int BREAK = 0xff;
-    private static final int DEFINITE_LENGTH_THRESHOLD = 23;
-    private static final BigInteger WORD64_LIMIT = BigInteger.ONE.shiftLeft(64);
 
     private TxOutEncoder() {
     }
@@ -66,41 +51,31 @@ public final class TxOutEncoder {
      * @throws IllegalStateException when the output's reference script is not in the store
      */
     public static byte[] encode(Utxo utxo, Function<String, byte[]> scriptBytesByHash) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        LedgerCborWriter out = new LedgerCborWriter();
         byte[] address = AddressBytes.fromCcl(utxo.address());
         byte[] script = utxo.referenceScriptHash() == null ? null
                 : referenceScript(utxo.outpoint(), utxo.referenceScriptHash(), scriptBytesByHash);
         if (utxo.inlineDatum() == null && script == null) {
-            head(out, ARRAY, utxo.datumHash() == null ? 2 : 3);
-            bytes(out, address);
-            value(out, utxo);
+            out.array(utxo.datumHash() == null ? 2 : 3).bytes(address).value(value(utxo));
             if (utxo.datumHash() != null) {
-                bytes(out, HexUtil.decodeHexString(utxo.datumHash()));
+                out.bytes(HexUtil.decodeHexString(utxo.datumHash()));
             }
             return out.toByteArray();
         }
         boolean datum = utxo.inlineDatum() != null || utxo.datumHash() != null;
-        head(out, MAP, 2 + (datum ? 1 : 0) + (script == null ? 0 : 1));
-        head(out, UNSIGNED, 0);
-        bytes(out, address);
-        head(out, UNSIGNED, 1);
-        value(out, utxo);
+        out.map(2 + (datum ? 1 : 0) + (script == null ? 0 : 1))
+                .unsigned(0).bytes(address)
+                .unsigned(1).value(value(utxo));
         if (datum) {
-            head(out, UNSIGNED, 2);
-            head(out, ARRAY, 2);
+            out.unsigned(2).array(2);
             if (utxo.inlineDatum() != null) {
-                head(out, UNSIGNED, 1);
-                head(out, TAG, ENCODED_CBOR);
-                bytes(out, utxo.inlineDatum());
+                out.unsigned(1).tag(ENCODED_CBOR).bytes(utxo.inlineDatum());
             } else {
-                head(out, UNSIGNED, 0);
-                bytes(out, HexUtil.decodeHexString(utxo.datumHash()));
+                out.unsigned(0).bytes(HexUtil.decodeHexString(utxo.datumHash()));
             }
         }
         if (script != null) {
-            head(out, UNSIGNED, 3);
-            head(out, TAG, ENCODED_CBOR);
-            bytes(out, script);
+            out.unsigned(3).tag(ENCODED_CBOR).bytes(script);
         }
         return out.toByteArray();
     }
@@ -113,95 +88,25 @@ public final class TxOutEncoder {
                     + outpoint.index() + " is not in the script store");
         }
         RawScript script = RawScript.fromScriptRef(stored);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        head(out, ARRAY, 2);
-        head(out, UNSIGNED, script.language());
+        LedgerCborWriter out = new LedgerCborWriter().array(2).unsigned(script.language());
         if (script.isNative()) {
-            out.writeBytes(script.bytes());
+            out.raw(script.bytes());
         } else {
-            bytes(out, script.bytes());
+            out.bytes(script.bytes());
         }
         return out.toByteArray();
     }
 
-    private static void value(ByteArrayOutputStream out, Utxo utxo) {
-        if (utxo.assets() == null || utxo.assets().isEmpty()) {
-            unsigned(out, utxo.lovelace());
-            return;
+    /** The output's value, its assets merged by policy and name. */
+    private static LedgerValue value(Utxo utxo) {
+        Map<String, Map<String, BigInteger>> assets = new TreeMap<>();
+        if (utxo.assets() != null) {
+            for (AssetAmount asset : utxo.assets()) {
+                assets.computeIfAbsent(asset.policyId().toLowerCase(Locale.ROOT), policy -> new TreeMap<>())
+                        .merge(asset.assetName() == null ? "" : asset.assetName().toLowerCase(Locale.ROOT),
+                                asset.quantity(), BigInteger::add);
+            }
         }
-        Map<byte[], Map<byte[], BigInteger>> multiAsset = new TreeMap<>(Arrays::compareUnsigned);
-        for (AssetAmount asset : utxo.assets()) {
-            byte[] name = asset.assetName() == null ? new byte[0] : HexUtil.decodeHexString(asset.assetName());
-            multiAsset.computeIfAbsent(HexUtil.decodeHexString(asset.policyId()),
-                            policy -> new TreeMap<>(Arrays::compareUnsigned))
-                    .merge(name, asset.quantity(), BigInteger::add);
-        }
-        head(out, ARRAY, 2);
-        unsigned(out, utxo.lovelace());
-        mapHead(out, multiAsset.size());
-        multiAsset.forEach((policy, assets) -> {
-            bytes(out, policy);
-            mapHead(out, assets.size());
-            assets.forEach((name, quantity) -> {
-                bytes(out, name);
-                unsigned(out, quantity);
-            });
-            mapEnd(out, assets.size());
-        });
-        mapEnd(out, multiAsset.size());
-    }
-
-    /** Opens a map of {@code size} entries: a definite length up to {@link #DEFINITE_LENGTH_THRESHOLD}, else indefinite. */
-    private static void mapHead(ByteArrayOutputStream out, int size) {
-        if (size > DEFINITE_LENGTH_THRESHOLD) {
-            out.write(INDEFINITE_MAP);
-        } else {
-            head(out, MAP, size);
-        }
-    }
-
-    /** Closes a map opened by {@link #mapHead}. */
-    private static void mapEnd(ByteArrayOutputStream out, int size) {
-        if (size > DEFINITE_LENGTH_THRESHOLD) {
-            out.write(BREAK);
-        }
-    }
-
-    private static void bytes(ByteArrayOutputStream out, byte[] bytes) {
-        head(out, BYTES, bytes.length);
-        out.writeBytes(bytes);
-    }
-
-    private static void unsigned(ByteArrayOutputStream out, BigInteger value) {
-        if (value.signum() < 0 || value.compareTo(WORD64_LIMIT) >= 0) {
-            throw new IllegalArgumentException("an output amount is a Word64: " + value);
-        }
-        head(out, UNSIGNED, value.longValue());
-    }
-
-    /** Writes a CBOR head with the shortest argument; {@code argument} is unsigned. */
-    private static void head(ByteArrayOutputStream out, int major, long argument) {
-        int type = major << 5;
-        if (Long.compareUnsigned(argument, 24) < 0) {
-            out.write(type | (int) argument);
-        } else if (Long.compareUnsigned(argument, 0x100) < 0) {
-            out.write(type | 24);
-            out.write((int) argument);
-        } else if (Long.compareUnsigned(argument, 0x1_0000) < 0) {
-            out.write(type | 25);
-            writeBigEndian(out, argument, 2);
-        } else if (Long.compareUnsigned(argument, 0x1_0000_0000L) < 0) {
-            out.write(type | 26);
-            writeBigEndian(out, argument, 4);
-        } else {
-            out.write(type | 27);
-            writeBigEndian(out, argument, 8);
-        }
-    }
-
-    private static void writeBigEndian(ByteArrayOutputStream out, long value, int length) {
-        for (int shift = (length - 1) * 8; shift >= 0; shift -= 8) {
-            out.write((int) (value >>> shift));
-        }
+        return new LedgerValue(utxo.lovelace(), assets);
     }
 }
