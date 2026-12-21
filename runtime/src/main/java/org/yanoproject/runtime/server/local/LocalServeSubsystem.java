@@ -13,11 +13,14 @@ import org.slf4j.LoggerFactory;
 import org.yanoproject.runtime.kernel.Subsystem;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Owns the local node-to-client socket server. It is separate from the node-to-node server and runs whenever a
@@ -26,13 +29,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class LocalServeSubsystem implements Subsystem {
     private static final Logger log = LoggerFactory.getLogger(LocalServeSubsystem.class);
     private static final int PROVIDER_THREADS = 16;
+    private static final Duration DRAIN_TIMEOUT = Duration.ofSeconds(3);
 
     private final Path socketPath;
-    private final long protocolMagic;
     private final ChainState chain;
     private final LocalStateProvider state;
     private final LocalTxSubmissionProvider submit;
     private final YanoTxMonitorProvider monitor;
+    private final Function<N2CProviders, LocalNodeServer> serverFactory;
 
     private LocalNodeServer server;
     private ExecutorService providerExecutor;
@@ -46,12 +50,23 @@ public final class LocalServeSubsystem implements Subsystem {
                                LocalStateProvider state,
                                LocalTxSubmissionProvider submit,
                                YanoTxMonitorProvider monitor) {
+        this(socketPath, chain, state, submit, monitor,
+                providers -> new LocalNodeServer(socketPath, protocolMagic, providers));
+    }
+
+    /** @param serverFactory builds the socket server over the providers; tests substitute a failing one */
+    LocalServeSubsystem(Path socketPath,
+                        ChainState chain,
+                        LocalStateProvider state,
+                        LocalTxSubmissionProvider submit,
+                        YanoTxMonitorProvider monitor,
+                        Function<N2CProviders, LocalNodeServer> serverFactory) {
         this.socketPath = socketPath;
-        this.protocolMagic = protocolMagic;
         this.chain = Objects.requireNonNull(chain, "chain");
         this.state = state;
         this.submit = submit;
         this.monitor = monitor;
+        this.serverFactory = Objects.requireNonNull(serverFactory, "serverFactory");
     }
 
     @Override
@@ -70,8 +85,8 @@ public final class LocalServeSubsystem implements Subsystem {
             thread.setDaemon(true);
             return thread;
         });
-        LocalNodeServer local = new LocalNodeServer(socketPath, protocolMagic,
-                new N2CProviders(new ServedChain(chain), state, submit, monitor, executor));
+        LocalNodeServer local =
+                serverFactory.apply(new N2CProviders(new ServedChain(chain), state, submit, monitor, executor));
         try {
             if (monitor != null) {
                 monitor.start();
@@ -96,12 +111,37 @@ public final class LocalServeSubsystem implements Subsystem {
             return;
         }
         server = null;
-        local.shutdown();
-        if (monitor != null) {
-            monitor.stop();
-        }
-        providerExecutor.shutdownNow();
+        ExecutorService executor = providerExecutor;
         providerExecutor = null;
+        try {
+            local.shutdown();
+        } finally {
+            try {
+                if (monitor != null) {
+                    monitor.stop();
+                }
+            } finally {
+                drain(executor);
+            }
+        }
+    }
+
+    /**
+     * Lets the queued work finish before the pool goes: closing the connections queues each held snapshot's release
+     * on this pool, and a release dropped here would never run.
+     */
+    private static void drain(ExecutorService executor) {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(DRAIN_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
+                log.warn("Local node-to-client provider calls still running after {}; interrupting them",
+                        DRAIN_TIMEOUT);
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

@@ -5,7 +5,10 @@ import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.IntersectFoundSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.IntersectNotFoundSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.RollbackwardSerializer;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.network.server.LocalNodeServer;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
+import com.bloxbean.cardano.yaci.core.protocol.localstate.messages.MsgAcquire;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2CVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.localtxmonitor.server.MempoolSnapshot;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -18,6 +21,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.api.events.MemPoolTransactionReceivedEvent;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.events.PropagatingEventBus;
+import org.yanoproject.runtime.ledger.canonical.CanonicalSnapshotSource;
+import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.server.local.EraHistory.EraBoundsInput;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -27,14 +33,19 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LocalServeSubsystemTest {
     private static final long MAGIC = 2;
     private static final int CHAIN_SYNC = 5;
+    private static final int LOCAL_STATE_QUERY = 7;
     private static final byte[] REQUEST_NEXT = HexUtil.decodeHexString("8100");
 
     @TempDir
@@ -178,6 +190,66 @@ class LocalServeSubsystemTest {
         }
     }
 
+    @Test
+    void stopReleasesTheSnapshotAClientStillHolds() throws Exception {
+        InMemoryChainState chain = new InMemoryChainState();
+        chain.storeBlock(hash(1), 1L, 10L, storedBlock(1));
+        CanonicalStateGate gate = new CanonicalStateGate(chain::getTip);
+        gate.configureEpochCalculator(slot -> 0);
+        // the release takes a moment, as freeing a RocksDB snapshot can: stop() must wait for it, not abandon it
+        gate.installSnapshotSource(tip -> new CanonicalSnapshotSource.Captured(null, null, null,
+                () -> pauseUninterruptibly(Duration.ofMillis(300))));
+        gate.refreshTip();
+        YanoLocalStateProvider state = new YanoLocalStateProvider(() -> gate, chain,
+                new YanoLocalStateProvider.Sources(MAGIC, () -> Instant.EPOCH,
+                        () -> new EraBoundsInput(4320, 20000, 432, 86400, 1000, 432, 0.05, Map.of()),
+                        epoch -> ProtocolParamUpdate.builder().minFeeA(44).build(), () -> null));
+        Path socket = dir.resolve("n.sock");
+        subsystem = new LocalServeSubsystem(socket, MAGIC, chain, state, null, null);
+        subsystem.start();
+        SocketChannel connection = connect(socket);
+        send(connection, LOCAL_STATE_QUERY, new MsgAcquire(null).serialize());
+        assertThat(HexUtil.encodeHexString(read(connection))).as("MsgAcquired").isEqualTo("8101");
+        assertThat(gate.liveSnapshotCount()).isOne();
+
+        subsystem.stop();
+
+        assertThat(gate.liveSnapshotCount()).isZero();
+    }
+
+    @Test
+    void aServerThatFailsToShutDownStillStopsTheMonitorAndThePool() {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try (PropagatingEventBus bus = new PropagatingEventBus()) {
+            InMemoryChainState chain = new InMemoryChainState();
+            YanoTxMonitorProvider monitor =
+                    new YanoTxMonitorProvider(List::of, chain::getTip, () -> 1024, bus, scheduler);
+            Path socket = dir.resolve("n.sock");
+            AtomicReference<ExecutorService> pool = new AtomicReference<>();
+            subsystem = new LocalServeSubsystem(socket, chain, null, null, monitor, providers -> {
+                pool.set((ExecutorService) providers.providerExecutor());
+                return new LocalNodeServer(socket, MAGIC, providers) {
+                    @Override
+                    public synchronized void shutdown() {
+                        super.shutdown();
+                        throw new IllegalStateException("shutdown failed");
+                    }
+                };
+            });
+            subsystem.start();
+            CompletableFuture<MempoolSnapshot> waiter = monitor.changedAfter(monitor.current().version());
+
+            assertThatThrownBy(subsystem::stop).hasMessage("shutdown failed");
+
+            assertThat(subsystem.isRunning()).isFalse();
+            assertThat(waiter).isCancelled();
+            assertThat(bus.subscribers(MemPoolTransactionReceivedEvent.class)).isEmpty();
+            assertThat(pool.get().isShutdown()).isTrue();
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
     private SocketChannel startAndIntersectAtOrigin(ChainState chain) throws IOException {
         Path socket = dir.resolve("n.sock");
         subsystem = new LocalServeSubsystem(socket, MAGIC, chain, null, null, null);
@@ -245,6 +317,21 @@ class LocalServeSubsystemTest {
         @Override public void rollbackTo(Long s) { view.rollbackTo(s); }
         @Override public ChainTip getTip() { return view.getTip(); }
         @Override public ChainTip getHeaderTip() { return view.getHeaderTip(); }
+    }
+
+    private static void pauseUninterruptibly(Duration pause) {
+        long end = System.nanoTime() + pause.toNanos();
+        boolean interrupted = false;
+        for (long left = pause.toNanos(); left > 0; left = end - System.nanoTime()) {
+            try {
+                Thread.sleep(Duration.ofNanos(left));
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** An indefinite-length array {@code [6, h'n n n']}: never the canonical form, so a re-encode would show. */
