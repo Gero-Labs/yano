@@ -348,15 +348,15 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             if (existing != null) {
                 duplicateRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.DUPLICATE, txHash,
-                        copy(existing.transaction()), List.of(), "already present");
+                        copy(existing.transaction()), List.of(), "already present", localVerdict(s, owned, origin));
             }
             for (Outpoint input : projection.regularInputs()) {
                 String spender = s.indexes().spentBy().get(input);
                 if (spender != null) {
                     conflictRejections++;
-                    return result(MempoolAdmissionResult.Status.CONFLICT, txHash,
-                            "regular input is already claimed by " + spender + ": " + input.txHash() + "#"
-                                    + input.index());
+                    return new MempoolAdmissionResult(MempoolAdmissionResult.Status.CONFLICT, txHash, null,
+                            List.of(), "regular input is already claimed by " + spender + ": " + input.txHash() + "#"
+                                    + input.index(), localVerdict(s, owned, origin));
                 }
             }
             Set<String> parents = s.indexes().parentsOf(projection);
@@ -381,6 +381,33 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
         } finally {
             totalAdmissionHoldNanos += System.nanoTime() - holdStarted;
             lane.unlock();
+        }
+    }
+
+    /**
+     * Under the lane: the engine's verdict on a local transaction the mempool refuses before validation (DUPLICATE,
+     * CONFLICT), over the published overlay, so a local client gets cardano-node's answer. That overlay is the UTxO
+     * as cardano-node's mempool sees it (Conway/Rules/Mempool.hs:110-120): a duplicate or a conflict on every input
+     * is ConwayMempoolFailure only, a conflict on some inputs is BadInputsUTxO for those. Peers get no verdict.
+     */
+    private List<LedgerFailure> localVerdict(MempoolLedgerState s, byte[] owned, TxValidationRequest.Origin origin) {
+        if (origin != TxValidationRequest.Origin.LOCAL) {
+            return List.of();
+        }
+        MempoolBase base = s.base().retain();
+        try {
+            ValidationEnv env = null;
+            String envFailure = null;
+            try {
+                env = base.env(envFactory);
+            } catch (LedgerStateUnavailableException e) {
+                envFailure = e.getMessage();
+            }
+            TxValidationOutcome outcome = validate(new Request(owned, s.overlay(), env, envFailure, origin, null));
+            return outcome instanceof TxValidationOutcome.Invalid invalid && !ledgerStateUnavailable(outcome, null)
+                    ? invalid.failures() : List.of();
+        } finally {
+            base.release();
         }
     }
 

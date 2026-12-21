@@ -494,6 +494,19 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     @Override
     public String admitTransaction(byte[] txCbor, String origin) {
+        return admissionResult(admission(txCbor, origin));
+    }
+
+    @Override
+    public String admitLocalTransaction(byte[] txCbor, String origin) {
+        MempoolAdmissionResult admission = admission(txCbor, origin);
+        if (admission.status() == MempoolAdmissionResult.Status.DUPLICATE) {
+            throw new MempoolAdmissionException(admission);
+        }
+        return admissionResult(admission);
+    }
+
+    private MempoolAdmissionResult admission(byte[] txCbor, String origin) {
         var readLock = admissionGate.readLock();
         readLock.lock();
         try {
@@ -539,19 +552,19 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         }
     }
 
-    private String admit(byte[] txCbor, String eventOrigin, Function<Outpoint, Utxo> canonicalResolver) {
-        var admission = memPool.tryAdmit(
+    private MempoolAdmissionResult admit(byte[] txCbor, String eventOrigin,
+                                         Function<Outpoint, Utxo> canonicalResolver) {
+        return memPool.tryAdmit(
                 txCbor,
                 canonicalResolver,
                 validationCallback(eventOrigin),
                 admissionLimits(),
                 acceptedListener(eventOrigin));
-        return admissionResult(admission);
     }
 
-    private String admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin) {
-        return admissionResult(ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin),
-                validationCallback(eventOrigin), admissionLimits(), acceptedListener(eventOrigin)));
+    private MempoolAdmissionResult admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin) {
+        return ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin),
+                validationCallback(eventOrigin), admissionLimits(), acceptedListener(eventOrigin));
     }
 
     private MemPool.AdmissionValidator validationCallback(String eventOrigin) {

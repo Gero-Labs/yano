@@ -30,6 +30,7 @@ import org.yanoproject.runtime.blockproducer.TransactionValidationService;
 import org.yanoproject.runtime.chain.DefaultMemPool;
 import org.yanoproject.runtime.chain.DefaultMempoolEvictionPolicy;
 import org.yanoproject.runtime.chain.MempoolAdmissionException;
+import org.yanoproject.runtime.chain.MempoolAdmissionResult;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import org.yanoproject.runtime.events.PropagatingEventBus;
 import org.junit.jupiter.api.AfterEach;
@@ -315,6 +316,23 @@ class TxSubsystemTest {
         assertThat(subsystem.admitTransaction(txCbor, "test")).isNotBlank();
 
         assertThat(subsystem.memPool().size()).isEqualTo(1);
+    }
+
+    /** A node-to-client submission of a transaction the mempool holds is refused, so it is not forwarded again. */
+    @Test
+    void aLocalDuplicateIsRefused() {
+        TxSubsystem subsystem = new TxSubsystem(
+                eventBus, scheduler, RuntimeOptions.defaults(), () -> null,
+                LoggerFactory.getLogger(TxSubsystemTest.class));
+        subsystem.start();
+        byte[] txCbor = sampleTxCbor();
+        subsystem.admitLocalTransaction(txCbor, "test");
+
+        assertThatThrownBy(() -> subsystem.admitLocalTransaction(txCbor, "test"))
+                .isInstanceOf(MempoolAdmissionException.class)
+                .satisfies(e -> assertThat(((MempoolAdmissionException) e).result().status())
+                        .isEqualTo(MempoolAdmissionResult.Status.DUPLICATE));
+        assertThat(subsystem.admitTransaction(txCbor, "test")).as("other callers still get the hash").isNotBlank();
     }
 
     @Test

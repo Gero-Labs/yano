@@ -60,7 +60,7 @@ public final class ApplyTxErrorEncoder {
     public static byte[] mempoolFailure(String text) {
         LedgerCborWriter out = new LedgerCborWriter().list(1);
         mempoolFailure(out, text);
-        return out.toByteArray();
+        return out.listEnd(1).toByteArray();
     }
 
     private static void failure(LedgerCborWriter out, LedgerFailure failure) {

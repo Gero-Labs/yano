@@ -1,11 +1,13 @@
 package org.yanoproject.runtime.server.local;
 
 import com.bloxbean.cardano.yaci.core.protocol.localtx.server.LocalTxSubmissionProvider.SubmitResult;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.VetoableEvent;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.mempool.MempoolRule;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.runtime.blockproducer.TransactionValidationException;
 import org.yanoproject.runtime.chain.MempoolAdmissionException;
@@ -76,13 +78,57 @@ class YanoTxSubmissionProviderTest {
         assertThat(forwarded).isEmpty();
     }
 
-    /** Admission answers a transaction it already holds with its hash, so the local client sees AcceptTx. */
+    /**
+     * Conway's MEMPOOL rule (Conway/Rules/Mempool.hs:110-120): a transaction the mempool already holds has no
+     * spending input left, so the answer is ConwayMempoolFailure alone, byte for byte cardano-node's (golden conn 14),
+     * and it is not forwarded again.
+     */
     @Test
-    void duplicateIsAcceptedAsAdmissionReportsIt() {
-        YanoTxSubmissionProvider provider = provider(tx -> TX_HASH);
+    void aDuplicateIsAllInputsSpentAndNotForwarded() {
+        MempoolAdmissionException duplicate = new MempoolAdmissionException(new MempoolAdmissionResult(
+                MempoolAdmissionResult.Status.DUPLICATE, TX_HASH, null, List.of(), "already present",
+                List.of(ConwayPredicate.CONWAY_MEMPOOL_FAILURE.failure(
+                        new PredicatePayload.MempoolFailure(MempoolRule.ALL_INPUTS_SPENT)))));
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw duplicate;
+        });
 
-        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
-        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Accepted());
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6, HexUtil.decodeHexString(
+                "8182077844416c6c20696e7075747320617265207370656e742e205472616e73616374696f6e206861732070726f6261626c7920"
+                        + "616c7265616479206265656e20696e636c75646564")));
+        assertThat(forwarded).isEmpty();
+    }
+
+    /** A conflict on some inputs carries the engine's typed verdict (BadInputsUTxO for those inputs). */
+    @Test
+    void aPartialConflictIsTheTypedVerdict() {
+        List<LedgerFailure> failures = List.of(ConwayPredicate.BAD_INPUTS.failure(new PredicatePayload.BadInputs(
+                new TreeSet<>(List.of(new TxInRef("aa".repeat(32), 0))))));
+        MempoolAdmissionException conflict = new MempoolAdmissionException(new MempoolAdmissionResult(
+                MempoolAdmissionResult.Status.CONFLICT, TX_HASH, null, List.of(), "input already spent in mempool",
+                failures));
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw conflict;
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.encode(failures)));
+        assertThat(forwarded).isEmpty();
+    }
+
+    /** Building the typed answer can fail (here a malformed input id): the client still gets the text answer. */
+    @Test
+    void aFailureToEncodeIsMempoolFailureText() {
+        List<LedgerFailure> failures = List.of(ConwayPredicate.BAD_INPUTS.failure(new PredicatePayload.BadInputs(
+                new TreeSet<>(List.of(new TxInRef("not hex", 0))))));
+        TransactionValidationException rejection = new TransactionValidationException(
+                List.of(new VetoableEvent.Rejection("BadInputsUTxO", "UTXO.BadInputsUTxO")), failures);
+        YanoTxSubmissionProvider provider = provider(tx -> {
+            throw rejection;
+        });
+
+        assertThat(provider.submit(6, TX)).isEqualTo(new SubmitResult.Rejected(6,
+                ApplyTxErrorEncoder.mempoolFailure(rejection.getMessage())));
     }
 
     @Test
@@ -124,6 +170,11 @@ class YanoTxSubmissionProviderTest {
         return new TransactionAdmission() {
             @Override
             public String admitTransaction(byte[] txCbor, String origin) {
+                throw new AssertionError("a local submission is admitted through admitLocalTransaction");
+            }
+
+            @Override
+            public String admitLocalTransaction(byte[] txCbor, String origin) {
                 origins.add(origin);
                 return admit.admit(txCbor);
             }
