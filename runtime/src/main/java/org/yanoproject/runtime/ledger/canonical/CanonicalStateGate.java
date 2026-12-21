@@ -503,6 +503,9 @@ public final class CanonicalStateGate {
                 return Lookup.unavailable("canonical snapshot source returned no state");
             }
             snapshot = new CanonicalSnapshot(this, current, purpose, captured);
+            if (uncapped(purpose)) {
+                uncappedLive.incrementAndGet();
+            }
             liveSnapshots.add(snapshot);
         } catch (Exception e) {
             String reason = e.getMessage() != null ? e.getMessage() : e.toString();
@@ -619,7 +622,7 @@ public final class CanonicalStateGate {
             String reason = e.getMessage() != null ? e.getMessage() : e.toString();
             return Lookup.unavailable("canonical snapshot unavailable: " + reason);
         }
-        if (purpose == SnapshotPurpose.SHADOW_SYNC) {
+        if (uncapped(purpose)) {
             uncappedLive.incrementAndGet();
         }
         liveSnapshots.add(snapshot);
@@ -630,8 +633,13 @@ public final class CanonicalStateGate {
         return Math.max(0, liveSnapshots.size() - uncappedLive.get());
     }
 
+    /** Snapshots bounded by their acquirer, not by {@code max-live-snapshots}. */
+    private static boolean uncapped(SnapshotPurpose purpose) {
+        return purpose == SnapshotPurpose.SHADOW_SYNC || purpose == SnapshotPurpose.LOCAL_STATE_QUERY;
+    }
+
     void onSnapshotFreed(CanonicalSnapshot snapshot) {
-        if (liveSnapshots.remove(snapshot) && snapshot.purpose() == SnapshotPurpose.SHADOW_SYNC) {
+        if (liveSnapshots.remove(snapshot) && uncapped(snapshot.purpose())) {
             uncappedLive.decrementAndGet();
         }
     }

@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,6 +62,7 @@ class YanoLocalStateProviderTest {
     private final InMemoryChainState chain = new InMemoryChainState();
     private final AtomicBoolean asyncUtxoApply = new AtomicBoolean();
     private final List<Integer> paramEpochs = new ArrayList<>();
+    private final Map<Integer, ProtocolParamUpdate> tracked = new ConcurrentHashMap<>();
     private DirectRocksDBChainState rocks;
     private DefaultUtxoStore utxos;
     private CanonicalStateGate gate;
@@ -81,6 +83,7 @@ class YanoLocalStateProviderTest {
         gate.installSnapshotSource(new RocksCanonicalSnapshotSource(() -> (RocksDB) rocks.getDb(), () -> null,
                 () -> utxos, epoch -> Optional.empty(), asyncUtxoApply::get));
         gate.refreshTip();
+        tracked.put(2, params(44)); // the tip, slot 220, is in epoch 2
 
         byte[] enterprise = new byte[29];
         enterprise[0] = 0x60;
@@ -93,7 +96,7 @@ class YanoLocalStateProviderTest {
                         Map.of(Era.Alonzo, 0L, Era.Babbage, 259200L, Era.Conway, 55814400L)),
                 epoch -> {
                     paramEpochs.add(epoch);
-                    return ProtocolParamUpdate.builder().build();
+                    return tracked.get(epoch);
                 },
                 () -> utxos);
         provider = new YanoLocalStateProvider(() -> gate, chain, sources);
@@ -150,7 +153,7 @@ class YanoLocalStateProviderTest {
         CanonicalSnapshot canonical = gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY).require("snapshot");
         canonical.retain();
         YanoLedgerSnapshot snapshot = new YanoLedgerSnapshot(canonical, Point.ORIGIN, OptionalLong.empty(),
-                sources);
+                params(44), sources, canonical::release);
 
         snapshot.close();
         snapshot.close();
@@ -207,9 +210,101 @@ class YanoLocalStateProviderTest {
                     .containsExactly(2022, 298, 0L);
             assertThat(snapshot.currentEra())
                     .isEqualTo(com.bloxbean.cardano.yaci.core.protocol.localstate.api.Era.Conway);
-            assertThat(snapshot.currentPParams()).isNotNull();
-            assertThat(paramEpochs).containsExactly(2); // the ledger epoch of slot 220
+            assertThat(snapshot.currentPParams().getMinFeeA()).isEqualTo(44);
+            assertThat(paramEpochs).containsExactly(2); // the epoch of slot 220
         }
+    }
+
+    @Test
+    void protocolParametersAreCapturedAtAcquire() {
+        try (LedgerSnapshot snapshot = acquired(provider.acquire(new AcquireTarget.VolatileTip()))) {
+            tracked.clear();
+            assertThat(snapshot.currentPParams().getMinFeeA()).isEqualTo(44);
+            tracked.put(2, params(99));
+            assertThat(snapshot.currentPParams().getMinFeeA()).isEqualTo(44);
+        }
+    }
+
+    @Test
+    void protocolParametersAreTheTipSlotsEpochsNotTheNextOnes() {
+        // a producer between its boundary section and the block crossing it: the ledger is in epoch 3, the tip in 2
+        gate.configureLedgerEpochReader(() -> 3);
+        gate.refreshTip();
+        assertThat(gate.tip().tipSlotEpoch()).isEqualTo(2);
+        assertThat(gate.tip().ledgerEpoch()).isEqualTo(3);
+        tracked.put(3, params(99));
+        try (LedgerSnapshot snapshot = acquired(provider.acquire(new AcquireTarget.VolatileTip()))) {
+            assertThat(snapshot.currentPParams().getMinFeeA()).isEqualTo(44);
+        }
+    }
+
+    @Test
+    void unresolvedProtocolParametersFailTheAcquire() {
+        tracked.clear();
+        assertThat(provider.acquire(new AcquireTarget.VolatileTip()))
+                .isEqualTo(new AcquireResult.Failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD));
+        assertThat(gate.liveSnapshotCount()).isZero();
+    }
+
+    @Test
+    void localQuerySessionsHaveTheirOwnBoundOutsideTheShadowCap() {
+        List<LedgerSnapshot> held = new ArrayList<>();
+        try {
+            for (int i = 0; i < 5; i++) {
+                held.add(acquired(provider.acquire(new AcquireTarget.VolatileTip())));
+            }
+            assertThat(gate.maxLiveSnapshots()).isLessThan(5);
+            CanonicalSnapshot shadow = gate.acquireSnapshot(SnapshotPurpose.SHADOW).require("shadow snapshot");
+            shadow.release();
+            assertThat(gate.admitShadow()).isTrue();
+
+            while (held.size() < YanoLocalStateProvider.MAX_SESSIONS) {
+                held.add(acquired(provider.acquire(new AcquireTarget.VolatileTip())));
+            }
+            assertThat(provider.acquire(new AcquireTarget.VolatileTip()))
+                    .isEqualTo(new AcquireResult.Failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD));
+            assertThat(gate.liveSnapshotCount()).isEqualTo(YanoLocalStateProvider.MAX_SESSIONS);
+
+            held.removeLast().close();
+            held.add(acquired(provider.acquire(new AcquireTarget.VolatileTip())));
+        } finally {
+            held.forEach(LedgerSnapshot::close);
+        }
+        assertThat(gate.liveSnapshotCount()).isZero();
+    }
+
+    @Test
+    void aFailureAfterTheSnapshotIsTakenReleasesItOnce() {
+        InMemoryChainState failing = new InMemoryChainState() {
+            @Override
+            public boolean hasPoint(Point point) {
+                throw new IllegalStateException("chain store closed");
+            }
+        };
+        failing.storeBlock(hash(1), 1L, 210L, new byte[]{1});
+        failing.storeBlock(hash(2), 2L, 220L, new byte[]{2});
+        YanoLocalStateProvider failingProvider = new YanoLocalStateProvider(() -> gate, failing, sources);
+
+        assertThatThrownBy(() -> failingProvider.acquire(new AcquireTarget.SpecificPoint(
+                new Point(210, HexUtil.encodeHexString(hash(1))))))
+                .hasMessage("chain store closed");
+        assertThat(gate.liveSnapshotCount()).isZero();
+
+        // a second release would also have given back a second session place
+        List<LedgerSnapshot> held = new ArrayList<>();
+        try {
+            for (int i = 0; i < YanoLocalStateProvider.MAX_SESSIONS; i++) {
+                held.add(acquired(failingProvider.acquire(new AcquireTarget.VolatileTip())));
+            }
+            assertThat(failingProvider.acquire(new AcquireTarget.VolatileTip()))
+                    .isEqualTo(new AcquireResult.Failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD));
+        } finally {
+            held.forEach(LedgerSnapshot::close);
+        }
+    }
+
+    private static ProtocolParamUpdate params(int minFeeA) {
+        return ProtocolParamUpdate.builder().minFeeA(minFeeA).build();
     }
 
     private static LedgerSnapshot acquired(AcquireResult result) {

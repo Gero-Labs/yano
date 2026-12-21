@@ -10,10 +10,12 @@ import java.util.Map;
 /**
  * The first slot of every era up to the ledger's current one, for the era history.
  * <p>
- * Yano records an era's start when it applies the era's first block. A node that started from a snapshot never saw
- * the earlier eras begin, so on the public networks the starts it did not record come from the constants below. On
- * any other network a missing start is taken only when the recorded starts around it are equal (the eras between
- * are then zero-length, as on a devnet that starts in Conway); otherwise it is an error, never a guess.
+ * Yano records an era's start as the slot of the first block of that era it stores. A node that started from a
+ * snapshot never saw the earlier eras begin and records the first block after the snapshot as its era's start, so on
+ * the public networks the starts come from the constants below and the recorded ones only tell the current era. On
+ * any other network the recorded starts are used; a missing one is taken only when the recorded starts around it
+ * are equal (the eras between are then zero-length, as on a devnet that starts in Conway); otherwise it is an error,
+ * never a guess.
  */
 final class EraStarts {
     private static final long MAINNET = 764824073;
@@ -37,8 +39,7 @@ final class EraStarts {
      * @param recorded      the era starts the node recorded
      * @param tipSlot       the ledger tip's slot, or -1 for an empty chain
      * @return the start of each era from Byron to the latest recorded one
-     * @throws IllegalStateException when the chain has blocks but no era is recorded, a recorded start contradicts
-     *                               the network's known start, or a start cannot be told
+     * @throws IllegalStateException when the chain has blocks but no era is recorded, or a start cannot be told
      */
     static Map<Era, Long> resolve(long protocolMagic, Map<Era, Long> recorded, long tipSlot) {
         Era current = recorded.keySet().stream().max(Comparator.naturalOrder()).orElse(null);
@@ -55,12 +56,7 @@ final class EraStarts {
             Era era = eras[i];
             Long start = era == Era.Byron ? Long.valueOf(0) : recorded.get(era);
             if (known != null && i < known.size()) {
-                long expected = known.get(i);
-                if (start != null && start != expected) {
-                    throw new IllegalStateException("recorded " + era + " start " + start + " contradicts the network's "
-                            + expected + " (network magic " + protocolMagic + ")");
-                }
-                start = expected;
+                start = known.get(i);
             } else if (start == null) {
                 start = deduced(era, recorded, starts.get(eras[i + 1]));
             }

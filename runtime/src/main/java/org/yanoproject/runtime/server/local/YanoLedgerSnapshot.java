@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The ledger state at the canonical tip a local client acquired, over one {@link CanonicalSnapshot}. UTxO reads by
- * input and the protocol parameters belong to the snapshot's state; the reads by address do not (see
- * {@link #utxoByAddress(Set)}).
+ * input belong to the snapshot's state and the protocol parameters were resolved with it; the reads by address do
+ * not (see {@link #utxoByAddress(Set)}).
  */
 final class YanoLedgerSnapshot implements LedgerSnapshot {
     private static final Logger log = LoggerFactory.getLogger(YanoLedgerSnapshot.class);
@@ -49,15 +49,23 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
     private final CanonicalSnapshot snapshot;
     private final Point point;
     private final OptionalLong blockNo;
+    private final ProtocolParamUpdate pparams;
     private final Sources sources;
+    private final Runnable release;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    /** Takes over the caller's reference to {@code snapshot}; {@link #close()} releases it. */
-    YanoLedgerSnapshot(CanonicalSnapshot snapshot, Point point, OptionalLong blockNo, Sources sources) {
+    /**
+     * @param pparams the Conway protocol parameters of the tip's epoch, resolved when the snapshot was acquired
+     * @param release releases the caller's reference to {@code snapshot}; {@link #close()} runs it once
+     */
+    YanoLedgerSnapshot(CanonicalSnapshot snapshot, Point point, OptionalLong blockNo, ProtocolParamUpdate pparams,
+                       Sources sources, Runnable release) {
         this.snapshot = Objects.requireNonNull(snapshot, "snapshot");
         this.point = Objects.requireNonNull(point, "point");
         this.blockNo = Objects.requireNonNull(blockNo, "blockNo");
+        this.pparams = Objects.requireNonNull(pparams, "pparams");
         this.sources = Objects.requireNonNull(sources, "sources");
+        this.release = Objects.requireNonNull(release, "release");
     }
 
     @Override
@@ -96,18 +104,10 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
         return EraStarts.resolve(sources.protocolMagic(), recorded.eraStartSlots(), snapshot.tip().slot());
     }
 
-    /**
-     * The parameters the ledger tracks for the snapshot's ledger epoch. They are fixed once the epoch's boundary is
-     * applied, so the tracker's value for that epoch is the one the snapshot was captured with.
-     */
+    /** The parameters of the tip's epoch, as the ledger tracked them when the snapshot was acquired. */
     @Override
     public ProtocolParamUpdate currentPParams() {
-        int epoch = snapshot.tip().ledgerEpoch();
-        ProtocolParamUpdate tracked = epoch >= 0 ? sources.paramsByEpoch().apply(epoch) : null;
-        if (tracked == null) {
-            throw new IllegalStateException("no protocol parameters are tracked for ledger epoch " + epoch);
-        }
-        return PParamsMapper.toConway(tracked);
+        return pparams;
     }
 
     @Override
@@ -177,7 +177,7 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            snapshot.release();
+            release.run();
         }
     }
 }

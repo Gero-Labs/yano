@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EraStartsTest {
     private static final long MAINNET = 764824073;
+    private static final long PREPROD = 1;
     private static final long DEVNET = 42;
 
     @Test
@@ -22,10 +23,13 @@ class EraStartsTest {
     }
 
     @Test
-    void aRecordedStartContradictingTheNetworkIsAnError() {
-        assertThatThrownBy(() -> EraStarts.resolve(MAINNET, Map.of(Era.Conway, 140000000L), 150_000_000L))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Conway start 140000000");
+    void aKnownNetworksConstantsWinOverAWrongRecordedStart() {
+        // a node bootstrapped mid-Conway records the first block it stored as Conway's start
+        Map<Era, Long> starts = EraStarts.resolve(PREPROD, Map.of(Era.Conway, 70_000_123L), 70_000_200L);
+
+        assertThat(starts).containsExactlyInAnyOrderEntriesOf(Map.of(
+                Era.Byron, 0L, Era.Shelley, 86400L, Era.Allegra, 518400L, Era.Mary, 950400L,
+                Era.Alonzo, 1382400L, Era.Babbage, 3542400L, Era.Conway, 68774400L));
     }
 
     @Test

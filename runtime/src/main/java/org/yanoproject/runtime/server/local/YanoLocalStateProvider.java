@@ -26,6 +26,7 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.concurrent.Semaphore;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -40,10 +41,18 @@ import java.util.function.Supplier;
  * </ul>
  * When no snapshot can be taken (the canonical gate has no snapshot source, or {@code yano.utxo.apply-async=true}
  * leaves the UTxO store without a consistent read), every acquire fails with {@code AcquireFailurePointTooOld}: the
- * node holds no ledger state it can serve at any point. The reason is logged.
+ * node holds no ledger state it can serve at any point. The reason is logged. The same failure answers an acquire
+ * when the tip's epoch has no tracked protocol parameters (they are resolved at acquire, for the epoch of the tip's
+ * slot, so every query of the session sees the same ones) and when {@link #MAX_SESSIONS} sessions already hold a
+ * snapshot.
  */
 public final class YanoLocalStateProvider implements LocalStateProvider {
     private static final Logger log = LoggerFactory.getLogger(YanoLocalStateProvider.class);
+    /**
+     * Sessions that may hold a ledger snapshot at once. Each pins a RocksDB snapshot for as long as its client stays
+     * acquired, so they are bounded here rather than by the gate's cap on shadow snapshots.
+     */
+    static final int MAX_SESSIONS = 16;
 
     /**
      * What a snapshot answers from besides the canonical state; each supplier is read when a query needs it, since
@@ -68,6 +77,7 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
     private final Supplier<CanonicalStateGate> gate;
     private final ChainState chain;
     private final Sources sources;
+    private final Semaphore sessions = new Semaphore(MAX_SESSIONS);
 
     public YanoLocalStateProvider(Supplier<CanonicalStateGate> gate, ChainState chain, Sources sources) {
         this.gate = Objects.requireNonNull(gate, "gate");
@@ -80,16 +90,21 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
         if (target instanceof AcquireTarget.ImmutableTip) {
             return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
         }
+        if (!sessions.tryAcquire()) {
+            log.warn("Local state query acquire refused: {} sessions already hold a ledger snapshot", MAX_SESSIONS);
+            return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
+        }
         Lookup<CanonicalSnapshot> acquired = gate.get().acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY);
         if (!(acquired instanceof Lookup.Present<CanonicalSnapshot>(CanonicalSnapshot snapshot))) {
+            sessions.release();
             log.warn("Local state query acquire failed: {}", ((Lookup.Unavailable<?>) acquired).reason());
             return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
         }
+        boolean handedOver = false;
         try {
             CanonicalTip tip = snapshot.tip();
             Point point = tip.isEmpty() ? Point.ORIGIN : new Point(tip.slot(), tip.blockHash());
             if (target instanceof AcquireTarget.SpecificPoint(Point wanted) && !samePoint(wanted, point)) {
-                snapshot.release();
                 return failure(chain.hasPoint(wanted)
                         ? MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD
                         : MsgFailure.Reason.ACQUIRE_FAILURE_POINT_NOT_ON_CHAIN);
@@ -98,16 +113,35 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
             if (!tip.isEmpty()) {
                 Long number = chain.getBlockNumberBySlot(tip.slot());
                 if (number == null) {
-                    snapshot.release();
                     log.warn("Local state query acquire failed: no block number for the canonical tip {}", point);
                     return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
                 }
                 blockNo = OptionalLong.of(number);
             }
-            return new AcquireResult.Acquired(new YanoLedgerSnapshot(snapshot, point, blockNo, sources));
-        } catch (RuntimeException | Error e) {
+            int epoch = tip.isEmpty() ? 0 : tip.tipSlotEpoch();
+            ProtocolParamUpdate tracked = epoch >= 0 ? sources.paramsByEpoch().apply(epoch) : null;
+            if (tracked == null) {
+                log.warn("Local state query acquire failed: no protocol parameters are tracked for epoch {} of the "
+                        + "canonical tip {}", epoch, point);
+                return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
+            }
+            AcquireResult result = new AcquireResult.Acquired(new YanoLedgerSnapshot(snapshot, point, blockNo,
+                    PParamsMapper.toConway(tracked), sources, () -> release(snapshot)));
+            handedOver = true;
+            return result;
+        } finally {
+            if (!handedOver) {
+                release(snapshot);
+            }
+        }
+    }
+
+    /** Releases a session's snapshot and its place among the {@link #MAX_SESSIONS}. */
+    private void release(CanonicalSnapshot snapshot) {
+        try {
             snapshot.release();
-            throw e;
+        } finally {
+            sessions.release();
         }
     }
 
