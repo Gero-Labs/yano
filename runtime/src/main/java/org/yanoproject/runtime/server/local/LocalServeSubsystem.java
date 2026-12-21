@@ -5,7 +5,6 @@ import com.bloxbean.cardano.yaci.core.network.server.N2CProviders;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.localstate.server.LocalStateProvider;
 import com.bloxbean.cardano.yaci.core.protocol.localtx.server.LocalTxSubmissionProvider;
-import com.bloxbean.cardano.yaci.core.protocol.localtxmonitor.server.LocalTxMonitorProvider;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -33,7 +32,7 @@ public final class LocalServeSubsystem implements Subsystem {
     private final ChainState chain;
     private final LocalStateProvider state;
     private final LocalTxSubmissionProvider submit;
-    private final LocalTxMonitorProvider monitor;
+    private final YanoTxMonitorProvider monitor;
 
     private LocalNodeServer server;
     private ExecutorService providerExecutor;
@@ -46,7 +45,7 @@ public final class LocalServeSubsystem implements Subsystem {
                                ChainState chain,
                                LocalStateProvider state,
                                LocalTxSubmissionProvider submit,
-                               LocalTxMonitorProvider monitor) {
+                               YanoTxMonitorProvider monitor) {
         this.socketPath = socketPath;
         this.protocolMagic = protocolMagic;
         this.chain = Objects.requireNonNull(chain, "chain");
@@ -73,9 +72,15 @@ public final class LocalServeSubsystem implements Subsystem {
         });
         LocalNodeServer local = new LocalNodeServer(socketPath, protocolMagic,
                 new N2CProviders(new ServedChain(chain), state, submit, monitor, executor));
+        if (monitor != null) {
+            monitor.start();
+        }
         try {
             local.start();
         } catch (RuntimeException e) {
+            if (monitor != null) {
+                monitor.stop();
+            }
             executor.shutdownNow();
             throw e;
         }
@@ -92,6 +97,9 @@ public final class LocalServeSubsystem implements Subsystem {
         }
         server = null;
         local.shutdown();
+        if (monitor != null) {
+            monitor.stop();
+        }
         providerExecutor.shutdownNow();
         providerExecutor = null;
     }

@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.IntersectNo
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.serializers.RollbackwardSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2CVersionTableConstant;
+import com.bloxbean.cardano.yaci.core.protocol.localtxmonitor.server.MempoolSnapshot;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.events.PropagatingEventBus;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -28,7 +30,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -130,6 +135,25 @@ class LocalServeSubsystemTest {
         assertThat(subsystem.isRunning()).isFalse();
         try (var files = Files.list(dir)) {
             assertThat(files).isEmpty();
+        }
+    }
+
+    @Test
+    void stopCancelsTheTxMonitorWaiters() {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try (PropagatingEventBus bus = new PropagatingEventBus()) {
+            InMemoryChainState chain = new InMemoryChainState();
+            YanoTxMonitorProvider monitor =
+                    new YanoTxMonitorProvider(List::of, chain::getTip, () -> 1024, bus, scheduler);
+            subsystem = new LocalServeSubsystem(dir.resolve("n.sock"), MAGIC, chain, null, null, monitor);
+            subsystem.start();
+            CompletableFuture<MempoolSnapshot> waiter = monitor.changedAfter(monitor.current().version());
+
+            subsystem.stop();
+
+            assertThat(waiter).isCancelled();
+        } finally {
+            scheduler.shutdownNow();
         }
     }
 

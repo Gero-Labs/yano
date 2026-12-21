@@ -143,6 +143,7 @@ import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.runtime.server.ServeSubsystem;
 import org.yanoproject.runtime.server.local.LocalServeSubsystem;
 import org.yanoproject.runtime.server.local.YanoLocalStateProvider;
+import org.yanoproject.runtime.server.local.YanoTxMonitorProvider;
 import org.yanoproject.runtime.server.local.YanoTxSubmissionProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationCustomizer;
@@ -452,7 +453,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 chainState,
                 localStateProvider(protocolMagic),
                 new YanoTxSubmissionProvider(txSubsystem, this::forwardAcceptedTransaction),
-                null);
+                new YanoTxMonitorProvider(txSubsystem::mempoolTransactions, chainState::getTip,
+                        txSubsystem::mempoolMaxBytes, eventBus, scheduler));
 
         Set<String> requiredPlugins = PluginRuntimeEnvironment.requiredBundles(this.runtimeOptions.globals());
         try {

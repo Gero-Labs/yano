@@ -613,6 +613,11 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         return memPool.byteSize();
     }
 
+    /** The mempool's transactions in mempool order. */
+    public List<MemPoolTransaction> mempoolTransactions() {
+        return memPool.snapshotTransactions(Integer.MAX_VALUE, Long.MAX_VALUE);
+    }
+
     public int mempoolMaxTxs() {
         return mempoolMaxTxs;
     }
