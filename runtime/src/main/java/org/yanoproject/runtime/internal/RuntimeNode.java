@@ -141,6 +141,7 @@ import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.LocalBindAddressResolver;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.runtime.server.ServeSubsystem;
+import org.yanoproject.runtime.server.local.LocalServeSubsystem;
 import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationCustomizer;
 import org.yanoproject.runtime.sync.validation.LedgerStateHeaderValidationLedgerViewProvider;
@@ -214,6 +215,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
     // Server components (for serving other clients)
     private final ServeSubsystem serveSubsystem;
+    private final LocalServeSubsystem localServeSubsystem;
     private final PluginOperationsRegistry pluginOperationsRegistry;
     // Wired at the ledger-state construction point; empty for plugins before then.
     private volatile EpochSnapshotReader epochSnapshotReader;
@@ -440,6 +442,14 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 () -> peerStoreSupplierRef.get().get(),
                 relayConnectionManager,
                 log);
+        String n2cSocketPath = resolveString(this.runtimeOptions.globals(), YanoPropertyKeys.N2c.SOCKET_PATH, "");
+        this.localServeSubsystem = new LocalServeSubsystem(
+                n2cSocketPath.isEmpty() ? null : Path.of(n2cSocketPath),
+                protocolMagic,
+                chainState,
+                null,
+                null,
+                null);
 
         Set<String> requiredPlugins = PluginRuntimeEnvironment.requiredBundles(this.runtimeOptions.globals());
         try {
@@ -590,6 +600,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                     runtimeKernelSubsystems(),
                     new SubsystemContext(eventBus, schedulers, this.runtimeOptions.globals(), new ServiceRegistry()));
             wireCanonicalStateGate();
+            CanonicalStateGate.of(chainState)
+                    .addPublicationListener(tip -> localServeSubsystem.notifyNewDataAvailable());
             constructionCleanup.clear();
         } catch (Throwable failure) {
             throw propagateConstructionFailure(
@@ -845,7 +857,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
     private List<Subsystem> runtimeKernelSubsystems() {
         hostLifecycle.seal();
-        return RuntimeKernelStages.create(runtimeKernelActions(), hostLifecycle.subsystems());
+        List<Subsystem> prePublication = new ArrayList<>(hostLifecycle.subsystems());
+        prePublication.add(localServeSubsystem);
+        return RuntimeKernelStages.create(runtimeKernelActions(), prePublication);
     }
 
     private String runtimeNetwork() {
