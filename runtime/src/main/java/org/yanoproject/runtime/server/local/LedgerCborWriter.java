@@ -18,6 +18,8 @@ final class LedgerCborWriter {
     private static final int UNSIGNED = 0;
     private static final int NEGATIVE = 1;
     private static final int BYTES = 2;
+    private static final int FALSE = 0xf4;
+    private static final int TRUE = 0xf5;
     private static final int TEXT = 3;
     private static final int ARRAY = 4;
     private static final int MAP = 5;
@@ -128,6 +130,11 @@ final class LedgerCborWriter {
         byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
         head(TEXT, utf8.length);
         out.writeBytes(utf8);
+        return this;
+    }
+
+    LedgerCborWriter bool(boolean value) {
+        out.write(value ? TRUE : FALSE);
         return this;
     }
 

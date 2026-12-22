@@ -1,12 +1,15 @@
 package org.yanoproject.runtime.server.local;
 
+import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.utxo.model.AssetAmount;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.LedgerValue;
+import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
 import java.util.Locale;
@@ -51,43 +54,66 @@ public final class TxOutEncoder {
      * @throws IllegalStateException when the output's reference script is not in the store
      */
     public static byte[] encode(Utxo utxo, Function<String, byte[]> scriptBytesByHash) {
-        LedgerCborWriter out = new LedgerCborWriter();
-        byte[] address = AddressBytes.fromCcl(utxo.address());
-        byte[] script = utxo.referenceScriptHash() == null ? null
+        RawScript script = utxo.referenceScriptHash() == null ? null
                 : referenceScript(utxo.outpoint(), utxo.referenceScriptHash(), scriptBytesByHash);
-        if (utxo.inlineDatum() == null && script == null) {
-            out.array(utxo.datumHash() == null ? 2 : 3).bytes(address).value(value(utxo));
-            if (utxo.datumHash() != null) {
-                out.bytes(HexUtil.decodeHexString(utxo.datumHash()));
-            }
-            return out.toByteArray();
+        return encode(AddressBytes.fromCcl(utxo.address()), value(utxo),
+                utxo.datumHash() == null ? null : HexUtil.decodeHexString(utxo.datumHash()), utxo.inlineDatum(), script);
+    }
+
+    /** @return the {@code TxOut} CBOR of a transaction's own output */
+    public static byte[] encode(RawOutput output) {
+        return encode(output.address(), output.value(), output.datumHash(), output.inlineDatum(), output.scriptRef());
+    }
+
+    /** @return the {@code TxOut} CBOR of an output in the ledger view */
+    public static byte[] encode(UtxoEntry entry) {
+        TransactionOutput output = entry.output();
+        byte[] inlineDatum = entry.inlineDatumCbor();
+        if (inlineDatum == null && output.getInlineDatum() != null) {
+            inlineDatum = output.getInlineDatum().serializeToBytes();
         }
-        boolean datum = utxo.inlineDatum() != null || utxo.datumHash() != null;
+        return encode(AddressBytes.fromCcl(output.getAddress()), LedgerValue.of(output.getValue()),
+                output.getDatumHash(), inlineDatum,
+                output.getScriptRef() == null ? null : RawScript.fromScriptRef(output.getScriptRef()));
+    }
+
+    private static byte[] encode(byte[] address, LedgerValue value, byte[] datumHash, byte[] inlineDatum,
+                                 RawScript script) {
+        LedgerCborWriter out = new LedgerCborWriter();
+        if (inlineDatum == null && script == null) {
+            out.array(datumHash == null ? 2 : 3).bytes(address).value(value);
+            return datumHash == null ? out.toByteArray() : out.bytes(datumHash).toByteArray();
+        }
+        boolean datum = inlineDatum != null || datumHash != null;
         out.map(2 + (datum ? 1 : 0) + (script == null ? 0 : 1))
                 .unsigned(0).bytes(address)
-                .unsigned(1).value(value(utxo));
+                .unsigned(1).value(value);
         if (datum) {
             out.unsigned(2).array(2);
-            if (utxo.inlineDatum() != null) {
-                out.unsigned(1).tag(ENCODED_CBOR).bytes(utxo.inlineDatum());
+            if (inlineDatum != null) {
+                out.unsigned(1).tag(ENCODED_CBOR).bytes(inlineDatum);
             } else {
-                out.unsigned(0).bytes(HexUtil.decodeHexString(utxo.datumHash()));
+                out.unsigned(0).bytes(datumHash);
             }
         }
         if (script != null) {
-            out.unsigned(3).tag(ENCODED_CBOR).bytes(script);
+            out.unsigned(3).tag(ENCODED_CBOR).bytes(script(script));
         }
         return out.toByteArray();
     }
 
-    /** @return {@code [language, script]} as the ledger encodes it */
-    private static byte[] referenceScript(Outpoint outpoint, String hash, Function<String, byte[]> scriptBytesByHash) {
+    private static RawScript referenceScript(Outpoint outpoint, String hash,
+                                             Function<String, byte[]> scriptBytesByHash) {
         byte[] stored = scriptBytesByHash.apply(hash);
         if (stored == null) {
             throw new IllegalStateException("reference script " + hash + " of output " + outpoint.txHash() + "#"
                     + outpoint.index() + " is not in the script store");
         }
-        RawScript script = RawScript.fromScriptRef(stored);
+        return RawScript.fromScriptRef(stored);
+    }
+
+    /** @return {@code [language, script]} as the ledger encodes it */
+    private static byte[] script(RawScript script) {
         LedgerCborWriter out = new LedgerCborWriter().array(2).unsigned(script.language());
         if (script.isNative()) {
             out.raw(script.bytes());

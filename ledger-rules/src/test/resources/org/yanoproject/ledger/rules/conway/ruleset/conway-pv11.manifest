@@ -92,50 +92,50 @@ GOV.VotingOnExpiredGovAction | check | dynamic | 9 | gov.GovChecks$VotingOnExpir
 GOV.DisallowedVoters | check | dynamic | 9 | gov.GovChecks$DisallowedVoters | a4d91efa7823ef63 |  | Conway/Rules/Gov.hs:364-376, 608 (isCommitteeVotingAllowed / isDRepVotingAllowed / isStakePoolVotingAllowed, Governance/Internal.hs:350-497): runTest
 
 [UTXOW]
-UTXOW.prepareScripts | step | dynamic | 9 | utxow.UtxowChecks$PrepareScripts | 1257a3c7bc571b0a |  | Alonzo/UTxO.hs (plutusLanguagesUsed); Alonzo/Plutus/Context.hs (collectPlutusScriptsWithContext, whose CollectErrors UTXOS reports: Babbage/Rules/Utxos.hs:143, 206)
-UTXOW.ScriptWitnessNotValidatingUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ScriptWitnessNotValidating | 726d02e03d6ad58b |  | Babbage/Rules/Utxow.hs:211-232 (validateFailedBabbageScripts), 349: runTest
-UTXOW.ExtraneousScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ExtraneousScriptWitnesses | 55500f8b0249dd47 |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
-UTXOW.MissingScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingScriptWitnesses | c5264af939adaaf6 |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
-UTXOW.UnspendableUTxONoDatumHash | check | dynamic | 9 | utxow.UtxowChecks$UnspendableUtxoNoDatumHash | a6b6f9e20525c837 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Alonzo/UTxO.hs:245-275; Babbage/Rules/Utxow.hs:357
-UTXOW.MissingRequiredDatums | check | dynamic | 9 | utxow.UtxowChecks$MissingRequiredDatums | e16523d0f940ba33 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/Rules/Utxow.hs:357
-UTXOW.NotAllowedSupplementalDatums | check | dynamic | 9 | utxow.UtxowChecks$NotAllowedSupplementalDatums | c3917e9f4c44a457 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/UTxO.hs:74-84; Babbage/Rules/Utxow.hs:357
-UTXOW.ExtraRedeemers | check | dynamic | 9 | utxow.UtxowChecks$ExtraRedeemers | 82a2b17db3b3c4d1 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
-UTXOW.MissingRedeemers | check | dynamic | 9 | utxow.UtxowChecks$MissingRedeemers | 83aad7bae50fd08d |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
-UTXOW.InvalidWitnessesUTXOW | check | static | 9 | utxow.UtxowChecks$InvalidWitnesses | 5b4b743c90a9e64a |  | Shelley/Rules/Utxow.hs:391-408 (validateVerifiedWits); Babbage/Rules/Utxow.hs:366: runTestOnSignal
-UTXOW.MissingVKeyWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingVKeyWitnesses | 39558f7a89199da0 |  | Shelley/Rules/Utxow.hs:412-424 (validateNeededWitnesses); Conway/UTxO.hs:174-199; Babbage/Rules/Utxow.hs:369
-UTXOW.MissingTxMetadata | check | static | 9 | utxow.UtxowChecks$MissingTxMetadata | 922e89c9543d253c |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.MissingTxBodyMetadataHash | check | static | 9 | utxow.UtxowChecks$MissingTxBodyMetadataHash | fb5cd6ff51fab7a3 |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.ConflictingMetadataHash | check | static | 9 | utxow.UtxowChecks$ConflictingMetadataHash | 61d15fc0dc5f48ac |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.InvalidMetadata | check | static | 9 | utxow.UtxowChecks$InvalidMetadata | c7ebc3b8b4de5116 |  | Shelley/Rules/Utxow.hs:442; Alonzo/TxAuxData.hs:360-373 (validateAlonzoTxAuxData: Plutus scripts well formed); Babbage/Rules/Utxow.hs:374
-UTXOW.MalformedScriptWitnesses | check | static | 9 | utxow.UtxowChecks$MalformedScriptWitnesses | afa49daf9e13fdc9 |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: runTestOnSignal
-UTXOW.MalformedReferenceScripts | check | static | 9 | utxow.UtxowChecks$MalformedReferenceScripts | b00304a736cebd15 |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: outputs and collateral return
-UTXOW.ScriptIntegrityHashMismatch | check | dynamic | 11 | utxow.UtxowChecks$ScriptIntegrityHashMismatch | 0c94402ad55febbd |  | Alonzo/Rules/Utxow.hs (checkScriptIntegrityHash, pvMajor >= 11); Babbage/Rules/Utxow.hs:387-389
+UTXOW.prepareScripts | step | dynamic | 9 | utxow.UtxowChecks$PrepareScripts | 4b01992300b025f3 |  | Alonzo/UTxO.hs (plutusLanguagesUsed); Alonzo/Plutus/Context.hs (collectPlutusScriptsWithContext, whose CollectErrors UTXOS reports: Babbage/Rules/Utxos.hs:143, 206)
+UTXOW.ScriptWitnessNotValidatingUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ScriptWitnessNotValidating | cb572efb7168d2af |  | Babbage/Rules/Utxow.hs:211-232 (validateFailedBabbageScripts), 349: runTest
+UTXOW.ExtraneousScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ExtraneousScriptWitnesses | ae091607ced8587c |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
+UTXOW.MissingScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingScriptWitnesses | 9d78f0d330035b40 |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
+UTXOW.UnspendableUTxONoDatumHash | check | dynamic | 9 | utxow.UtxowChecks$UnspendableUtxoNoDatumHash | 3a560a077a8e1888 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Alonzo/UTxO.hs:245-275; Babbage/Rules/Utxow.hs:357
+UTXOW.MissingRequiredDatums | check | dynamic | 9 | utxow.UtxowChecks$MissingRequiredDatums | d60dd7be31a0fc4b |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/Rules/Utxow.hs:357
+UTXOW.NotAllowedSupplementalDatums | check | dynamic | 9 | utxow.UtxowChecks$NotAllowedSupplementalDatums | 64b808f8d9be7d14 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/UTxO.hs:74-84; Babbage/Rules/Utxow.hs:357
+UTXOW.ExtraRedeemers | check | dynamic | 9 | utxow.UtxowChecks$ExtraRedeemers | 78459a679c024d91 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
+UTXOW.MissingRedeemers | check | dynamic | 9 | utxow.UtxowChecks$MissingRedeemers | 560e260ce18d63e2 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
+UTXOW.InvalidWitnessesUTXOW | check | static | 9 | utxow.UtxowChecks$InvalidWitnesses | d2c829c29abc6087 |  | Shelley/Rules/Utxow.hs:391-408 (validateVerifiedWits); Babbage/Rules/Utxow.hs:366: runTestOnSignal
+UTXOW.MissingVKeyWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingVKeyWitnesses | 2a3a18bf88a2090e |  | Shelley/Rules/Utxow.hs:412-424 (validateNeededWitnesses); Conway/UTxO.hs:174-199; Babbage/Rules/Utxow.hs:369
+UTXOW.MissingTxMetadata | check | static | 9 | utxow.UtxowChecks$MissingTxMetadata | b6f4ef08b36a66e1 |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.MissingTxBodyMetadataHash | check | static | 9 | utxow.UtxowChecks$MissingTxBodyMetadataHash | a8f7cc706b1c777b |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.ConflictingMetadataHash | check | static | 9 | utxow.UtxowChecks$ConflictingMetadataHash | 76bf2d9c8202ce8f |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.InvalidMetadata | check | static | 9 | utxow.UtxowChecks$InvalidMetadata | d21eeedde7f73167 |  | Shelley/Rules/Utxow.hs:442; Alonzo/TxAuxData.hs:360-373 (validateAlonzoTxAuxData: Plutus scripts well formed); Babbage/Rules/Utxow.hs:374
+UTXOW.MalformedScriptWitnesses | check | static | 9 | utxow.UtxowChecks$MalformedScriptWitnesses | 0fecb52a8a7e78ab |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: runTestOnSignal
+UTXOW.MalformedReferenceScripts | check | static | 9 | utxow.UtxowChecks$MalformedReferenceScripts | 51a1dab4cae431dd |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: outputs and collateral return
+UTXOW.ScriptIntegrityHashMismatch | check | dynamic | 11 | utxow.UtxowChecks$ScriptIntegrityHashMismatch | 836732c97cb2ced6 |  | Alonzo/Rules/Utxow.hs (checkScriptIntegrityHash, pvMajor >= 11); Babbage/Rules/Utxow.hs:387-389
 
 [UTXO]
-UTXO.OutsideValidityIntervalUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutsideValidityInterval | 0ee41e3bfa4741e1 |  | Allegra/Rules/Utxo.hs:230-240; Babbage/Rules/Utxo.hs:359
-UTXO.OutsideForecast | check | dynamic | 9 | utxo.UtxoChecks$OutsideForecast | e28a1a63ee49675e |  | Alonzo/Rules/Utxo.hs:366-386; Babbage/Rules/Utxo.hs:365; unreachable at the pin (linear extension)
-UTXO.InputSetEmptyUTxO | check | static | 9 | utxo.UtxoChecks$InputSetEmpty | 14f068a32954388f |  | Shelley/Rules/Utxo.hs:428-435; Babbage/Rules/Utxo.hs:368
-UTXO.FeeTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$FeeTooSmall | e6ed4f7d6d6cc407 |  | Babbage/Rules/Utxo.hs:168-194 (feesOK part 1), 371
-UTXO.ScriptsNotPaidUTxO | check | dynamic | 9 | utxo.UtxoChecks$ScriptsNotPaid | fd1c0039499df888 |  | Babbage/Rules/Utxo.hs:216-245 (part 3); Alonzo/Rules/Utxo.hs:262-266, 327-333
-UTXO.CollateralContainsNonADA | check | dynamic | 9 | utxo.UtxoChecks$CollateralContainsNonAda | 46b018c4ff8b5ff7 |  | Babbage/Rules/Utxo.hs:216-245 (part 4), 253-293
-UTXO.InsufficientCollateral | check | dynamic | 9 | utxo.UtxoChecks$InsufficientCollateral | e05895be266ddbcb |  | Babbage/Rules/Utxo.hs:216-245 (part 5); Alonzo/Rules/Utxo.hs:335-351
-UTXO.IncorrectTotalCollateralField | check | dynamic | 9 | utxo.UtxoChecks$IncorrectTotalCollateralField | e9f8f60ef1be167f |  | Babbage/Rules/Utxo.hs:216-245 (part 6), 295-301
-UTXO.NoCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$NoCollateralInputs | 94a65a678bdaf127 |  | Babbage/Rules/Utxo.hs:216-245 (part 7)
-UTXO.BadInputsUTxO | check | dynamic | 9 | utxo.UtxoChecks$BadInputs | 1d1ad986aacff5fb |  | Shelley/Rules/Utxo.hs:461-472; Babbage/Rules/Utxo.hs:373-375
-UTXO.ValueNotConservedUTxO | check | dynamic | 9 | utxo.UtxoChecks$ValueNotConserved | 6b33e48877ec6fc2 |  | Shelley/Rules/Utxo.hs:506-522; Babbage/Rules/Utxo.hs:378
-UTXO.BabbageOutputTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooSmall | ff2bc1b09c8404eb |  | Babbage/Rules/Utxo.hs:303-323, 385; Babbage/TxOut.hs:665-689
-UTXO.OutputTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooBig | 63272e43cf615758 |  | Alonzo/Rules/Utxo.hs:412-434; Babbage/Rules/Utxo.hs:389
-UTXO.OutputBootAddrAttrsTooBig | check | static | 9 | utxo.UtxoChecks$OutputBootAddrAttrsTooBig | 041165428aaacbd6 |  | Shelley/Rules/Utxo.hs:544-561; Babbage/Rules/Utxo.hs:392
-UTXO.WrongNetwork | check | static | 9 | utxo.UtxoChecks$WrongNetwork | dfd214109ca36cb4 |  | Shelley/Rules/Utxo.hs:474-488; Babbage/Rules/Utxo.hs:397
-UTXO.WrongNetworkWithdrawal | check | static | 9 | utxo.UtxoChecks$WrongNetworkWithdrawal | aa43b95f724d8e95 |  | Shelley/Rules/Utxo.hs:490-504; Babbage/Rules/Utxo.hs:400
-UTXO.WrongNetworkInTxBody | check | static | 9 | utxo.UtxoChecks$WrongNetworkInTxBody | 1cb4bc3fbb458d7c |  | Alonzo/Rules/Utxo.hs:436-449; Babbage/Rules/Utxo.hs:403
-UTXO.MaxTxSizeUTxO | check | static | 9 | utxo.UtxoChecks$MaxTxSize | 83a621c3f4cd5371 |  | Shelley/Rules/Utxo.hs:563-578; Babbage/Rules/Utxo.hs:406
-UTXO.ExUnitsTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$ExUnitsTooBig | 6b7fdb2851c8adaa |  | Alonzo/Rules/Utxo.hs:451-468; Babbage/Rules/Utxo.hs:409
-UTXO.TooManyCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$TooManyCollateralInputs | abdc2ad8eaa80d5b |  | Alonzo/Rules/Utxo.hs:470-481; Babbage/Rules/Utxo.hs:412
+UTXO.OutsideValidityIntervalUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutsideValidityInterval | afad1f38496343b7 |  | Allegra/Rules/Utxo.hs:230-240; Babbage/Rules/Utxo.hs:359
+UTXO.OutsideForecast | check | dynamic | 9 | utxo.UtxoChecks$OutsideForecast | a3d2f4f82a154953 |  | Alonzo/Rules/Utxo.hs:366-386; Babbage/Rules/Utxo.hs:365; unreachable at the pin (linear extension)
+UTXO.InputSetEmptyUTxO | check | static | 9 | utxo.UtxoChecks$InputSetEmpty | 7dbafb8b03820825 |  | Shelley/Rules/Utxo.hs:428-435; Babbage/Rules/Utxo.hs:368
+UTXO.FeeTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$FeeTooSmall | 11e84bd28e018390 |  | Babbage/Rules/Utxo.hs:168-194 (feesOK part 1), 371
+UTXO.ScriptsNotPaidUTxO | check | dynamic | 9 | utxo.UtxoChecks$ScriptsNotPaid | d1866ff350dc0855 |  | Babbage/Rules/Utxo.hs:216-245 (part 3); Alonzo/Rules/Utxo.hs:262-266, 327-333
+UTXO.CollateralContainsNonADA | check | dynamic | 9 | utxo.UtxoChecks$CollateralContainsNonAda | 6441142c5043366d |  | Babbage/Rules/Utxo.hs:216-245 (part 4), 253-293
+UTXO.InsufficientCollateral | check | dynamic | 9 | utxo.UtxoChecks$InsufficientCollateral | 7eab0e51b0d00da3 |  | Babbage/Rules/Utxo.hs:216-245 (part 5); Alonzo/Rules/Utxo.hs:335-351
+UTXO.IncorrectTotalCollateralField | check | dynamic | 9 | utxo.UtxoChecks$IncorrectTotalCollateralField | a4c4982de03401d8 |  | Babbage/Rules/Utxo.hs:216-245 (part 6), 295-301
+UTXO.NoCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$NoCollateralInputs | 07804691cd7b2f74 |  | Babbage/Rules/Utxo.hs:216-245 (part 7)
+UTXO.BadInputsUTxO | check | dynamic | 9 | utxo.UtxoChecks$BadInputs | eddc01013e8acba2 |  | Shelley/Rules/Utxo.hs:461-472; Babbage/Rules/Utxo.hs:373-375
+UTXO.ValueNotConservedUTxO | check | dynamic | 9 | utxo.UtxoChecks$ValueNotConserved | 1e2ebed7d1287433 |  | Shelley/Rules/Utxo.hs:506-522; Babbage/Rules/Utxo.hs:378
+UTXO.BabbageOutputTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooSmall | 142185e9ef4096f1 |  | Babbage/Rules/Utxo.hs:303-323, 385; Babbage/TxOut.hs:665-689
+UTXO.OutputTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooBig | 444b4fc6087f1581 |  | Alonzo/Rules/Utxo.hs:412-434; Babbage/Rules/Utxo.hs:389
+UTXO.OutputBootAddrAttrsTooBig | check | static | 9 | utxo.UtxoChecks$OutputBootAddrAttrsTooBig | 04dafe1ae9f9c11d |  | Shelley/Rules/Utxo.hs:544-561; Babbage/Rules/Utxo.hs:392
+UTXO.WrongNetwork | check | static | 9 | utxo.UtxoChecks$WrongNetwork | 50ce1a47b4573534 |  | Shelley/Rules/Utxo.hs:474-488; Babbage/Rules/Utxo.hs:397
+UTXO.WrongNetworkWithdrawal | check | static | 9 | utxo.UtxoChecks$WrongNetworkWithdrawal | bd9ead3a44b429fa |  | Shelley/Rules/Utxo.hs:490-504; Babbage/Rules/Utxo.hs:400
+UTXO.WrongNetworkInTxBody | check | static | 9 | utxo.UtxoChecks$WrongNetworkInTxBody | bfc5e91e5a0d70cf |  | Alonzo/Rules/Utxo.hs:436-449; Babbage/Rules/Utxo.hs:403
+UTXO.MaxTxSizeUTxO | check | static | 9 | utxo.UtxoChecks$MaxTxSize | 628946185285c7a8 |  | Shelley/Rules/Utxo.hs:563-578; Babbage/Rules/Utxo.hs:406
+UTXO.ExUnitsTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$ExUnitsTooBig | 54893baf7100cf76 |  | Alonzo/Rules/Utxo.hs:451-468; Babbage/Rules/Utxo.hs:409
+UTXO.TooManyCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$TooManyCollateralInputs | ec8f67a4aa3148c8 |  | Alonzo/Rules/Utxo.hs:470-481; Babbage/Rules/Utxo.hs:412
 
 [UTXOS]
 UTXOS.CollectErrors | check | dynamic | 9 | utxos.UtxosChecks$CollectErrors | 2452a5eba3402b5e |  | Babbage/Rules/Utxos.hs:143 (valid), 206 (invalid): ?!: is unlabelled
-UTXOS.ValidationTagMismatch | check | static | 10 | utxos.UtxosChecks$PlutusExecutionAfterBootstrap | f307d27a716dca03 |  | Babbage/Rules/Utxos.hs:145-157, 208-222: when2Phase (static) $ whenFailureFree
+UTXOS.ValidationTagMismatch | check | static | 10 | utxos.UtxosChecks$PlutusExecutionAfterBootstrap | 420e3e5d0b7261db |  | Babbage/Rules/Utxos.hs:145-157, 208-222: when2Phase (static) $ whenFailureFree
 
 [policies]
 GOVCERT.computeDRepExpiry | policy | - | 10 | certs.DRepExpiries$DormantAdjusted | 4797e8ea018ce61b |  | Conway/Rules/GovCert.hs:282-306 (computeDRepExpiry: currentEpoch + drepActivity - numDormantEpochs)

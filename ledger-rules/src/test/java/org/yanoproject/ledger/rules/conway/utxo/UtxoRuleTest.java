@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway.utxo;
 
+import com.bloxbean.cardano.client.address.Address;
 import com.bloxbean.cardano.client.address.AddressProvider;
 import com.bloxbean.cardano.client.address.Credential;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
@@ -57,6 +58,8 @@ class UtxoRuleTest {
 
         assertThat(EngineTestSupport.names(EngineTestSupport.validate(new StubEvaluator(), tx.cbor())))
                 .containsExactly("UTXO.BabbageNonDisjointRefInputs");
+        assertThat(payloads(spec)).containsExactly(new PredicatePayload.NonDisjointRefInputs(
+                new TreeSet<>(List.of(new TxInRef("1".repeat(64), 0)))));
         // The PV gate's other side: Babbage/Rules/Utxo.hs:207-214 stops at protocol version 11.
         TxValidationOutcome v11 = EngineTestSupport.validate(new StubEvaluator(), tx.cbor(),
                 MutationWorld.builder(EngineTestSupport.params(11)).build(), EngineTestSupport.env(11), null);
@@ -107,6 +110,7 @@ class UtxoRuleTest {
         spec.changeAdjust = BigInteger.valueOf(5_000_000);
         // The change is paid from nothing, so value conservation fails with it; LEDGER lists UTXO failures reversed.
         assertThat(run(spec)).containsExactly("UTXO.ValueNotConservedUTxO", "UTXO.InputSetEmptyUTxO");
+        assertThat(payloads(spec).getLast()).isEqualTo(new PredicatePayload.InputSetEmpty());
     }
 
     @Test
@@ -130,6 +134,8 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.collateral.set(0, MutationWorld.SCRIPT_COLLATERAL_INPUT);
         assertThat(run(spec)).containsExactly("UTXO.ScriptsNotPaidUTxO");
+        assertThat(((PredicatePayload.ScriptsNotPaid) payloads(spec).getFirst()).inputs())
+                .containsOnlyKeys(new TxInRef("4".repeat(64), 0));
     }
 
     @Test
@@ -138,6 +144,8 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.collateral.set(0, MutationWorld.TOKEN_COLLATERAL_INPUT);
         assertThat(run(spec)).containsExactly("UTXO.CollateralContainsNonADA");
+        assertThat(((PredicatePayload.CollateralContainsNonAda) payloads(spec).getFirst()).value().isAdaOnly())
+                .isFalse();
     }
 
     @Test
@@ -146,6 +154,9 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.collateral.set(0, MutationWorld.SMALL_COLLATERAL_INPUT);
         assertThat(run(spec)).containsExactly("UTXO.InsufficientCollateral");
+        PredicatePayload.InsufficientCollateral collateral =
+                (PredicatePayload.InsufficientCollateral) payloads(spec).getFirst();
+        assertThat(collateral.balance()).isPositive().isLessThan(collateral.required());
     }
 
     @Test
@@ -154,6 +165,8 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.totalCollateral = MutationWorld.COLLATERAL_LOVELACE.add(BigInteger.ONE);
         assertThat(run(spec)).containsExactly("UTXO.IncorrectTotalCollateralField");
+        assertThat(payloads(spec)).containsExactly(new PredicatePayload.IncorrectTotalCollateralField(
+                MutationWorld.COLLATERAL_LOVELACE, MutationWorld.COLLATERAL_LOVELACE.add(BigInteger.ONE)));
 
         TxSpec exact = MutationWorld.scriptSpec();
         exact.totalCollateral = MutationWorld.COLLATERAL_LOVELACE;
@@ -167,6 +180,7 @@ class UtxoRuleTest {
         spec.collateral.clear();
         // feesOK parts 5 and 7 in one sequenceA_, reversed in the LEDGER list.
         assertThat(run(spec)).containsExactly("UTXO.NoCollateralInputs", "UTXO.InsufficientCollateral");
+        assertThat(payloads(spec).getFirst()).isEqualTo(new PredicatePayload.NoCollateralInputs());
     }
 
     @Test
@@ -226,6 +240,10 @@ class UtxoRuleTest {
         spec.outputs.set(0, MutationWorld.output(TestKey.DEV_AA.enterpriseAddress(MutationWorld.NETWORK),
                 BigInteger.valueOf(500_000)));
         assertThat(run(spec)).containsExactly("UTXO.BabbageOutputTooSmallUTxO");
+        PredicatePayload.TooSmall tooSmall =
+                ((PredicatePayload.OutputTooSmall) payloads(spec).getFirst()).outputs().getFirst();
+        assertThat(tooSmall.output().value().coin()).isEqualTo(500_000);
+        assertThat(tooSmall.minimum()).isEqualTo(849_070);
     }
 
     @Test
@@ -251,6 +269,9 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.inputs.add(MutationWorld.MANY_ASSETS_INPUT);
         assertThat(run(spec)).containsExactly("UTXO.OutputTooBigUTxO");
+        PredicatePayload.TooBig tooBig =
+                ((PredicatePayload.OutputTooBig) payloads(spec).getFirst()).outputs().getFirst();
+        assertThat(BigInteger.valueOf(tooBig.size())).isGreaterThan(tooBig.maximum());
     }
 
     /**
@@ -291,6 +312,7 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.outputs.set(0, MutationWorld.output(MutationWorld.byronAddress(65), MutationWorld.PAYMENT));
         assertThat(run(spec)).containsExactly("UTXO.OutputBootAddrAttrsTooBig");
+        assertThat(((PredicatePayload.OutputBootAddrAttrsTooBig) payloads(spec).getFirst()).outputs()).hasSize(1);
 
         TxSpec atLimit = MutationWorld.simpleSpec();
         atLimit.outputs.set(0, MutationWorld.output(MutationWorld.byronAddress(64), MutationWorld.PAYMENT));
@@ -304,6 +326,26 @@ class UtxoRuleTest {
         spec.outputs.set(0, MutationWorld.output(TestKey.DEV_AA.enterpriseAddress(Networks.mainnet()),
                 MutationWorld.PAYMENT));
         assertThat(run(spec)).containsExactly("UTXO.WrongNetwork");
+        assertThat(payloads(spec)).containsExactly(new PredicatePayload.WrongNetwork(0,
+                List.of("61" + TestKey.DEV_AA.keyHash())));
+    }
+
+    /** The addresses are a {@code Set Addr}: script payment credentials first, whatever the header byte says. */
+    @Test
+    @Covers("UTXO.WrongNetwork")
+    void wrongNetworkAddressesAreInHaskellsOrder() {
+        String key = TestKey.DEV_AA.keyHash();
+        String base = "01" + key + key;
+        String enterprise = "61" + key;
+        String script = "71" + key;
+        TxSpec spec = MutationWorld.simpleSpec();
+        spec.outputs.clear();
+        for (String address : List.of(enterprise, base, script)) {
+            spec.outputs.add(MutationWorld.output(
+                    new Address(HexUtil.decodeHexString(address)).toBech32(), BigInteger.valueOf(2_000_000)));
+        }
+        assertThat(payloads(spec)).containsExactly(
+                new PredicatePayload.WrongNetwork(0, List.of(script, base, enterprise)));
     }
 
     @Test
@@ -319,6 +361,8 @@ class UtxoRuleTest {
         // its own earlier ConwayWdrlNotDelegatedToDRep (dev-42 has no account, so no DRep delegation) last.
         assertThat(run(spec)).containsExactly("UTXO.WrongNetworkWithdrawal", "CERTS.WithdrawalsNotInRewardsCERTS",
                 "LEDGER.ConwayWdrlNotDelegatedToDRep");
+        assertThat(payloads(spec).getFirst()).isEqualTo(new PredicatePayload.WrongNetworkWithdrawal(0,
+                List.of("e1" + TestKey.DEV_42.keyHash())));
     }
 
     @Test
@@ -327,6 +371,7 @@ class UtxoRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.bodyNetworkId = NetworkId.MAINNET;
         assertThat(run(spec)).containsExactly("UTXO.WrongNetworkInTxBody");
+        assertThat(payloads(spec)).containsExactly(new PredicatePayload.WrongNetworkInTxBody(1, 0));
 
         TxSpec same = MutationWorld.simpleSpec();
         same.bodyNetworkId = NetworkId.TESTNET;
@@ -352,6 +397,9 @@ class UtxoRuleTest {
         spec.redeemers.get(0).setExUnits(ExUnits.builder().mem(BigInteger.valueOf(14_000_001))
                 .steps(BigInteger.valueOf(50_000_000)).build());
         assertThat(run(spec)).containsExactly("UTXO.ExUnitsTooBigUTxO");
+        PredicatePayload.ExUnitsTooBig units = (PredicatePayload.ExUnitsTooBig) payloads(spec).getFirst();
+        assertThat(units.mem()).isEqualTo(14_000_001);
+        assertThat(units.maxMem()).isEqualTo(14_000_000);
     }
 
     @Test
@@ -361,6 +409,8 @@ class UtxoRuleTest {
         spec.collateral = new ArrayList<>(List.of(MutationWorld.collateralInput(0),
                 MutationWorld.collateralInput(1), MutationWorld.collateralInput(2), MutationWorld.collateralInput(3)));
         assertThat(run(spec)).containsExactly("UTXO.TooManyCollateralInputs");
+        assertThat(payloads(spec)).containsExactly(new PredicatePayload.TooManyCollateralInputs(
+                BigInteger.valueOf(4), BigInteger.valueOf(3)));
     }
 
     @Test
