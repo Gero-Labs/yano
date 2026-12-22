@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -79,6 +80,25 @@ class PParamsMapperTest {
         ProtocolParamUpdate onChain = PParamsMapper.toConway(decoded(answer));
         assertThat(mapped.getCostModels()).isEqualTo(onChain.getCostModels());
         assertThat(HexUtil.encodeHexString(ConwayPParamsEncoder.encode(mapped)))
+                .isEqualTo(HexUtil.encodeHexString(nodePParams(answer)));
+    }
+
+    /** Preview's genesis has tau as 0.20, which the tracker holds as 2/10; the node answers 1/5. */
+    @Test
+    void rationalsAreSentInLowestTerms() throws Exception {
+        byte[] answer = nodeAnswer();
+        ObjectNode json = TRACKER_JSON.valueToTree(decoded(answer));
+        int rationals = 0;
+        for (JsonNode numerator : json.findParents("numerator")) {
+            ObjectNode rational = (ObjectNode) numerator;
+            rational.put("numerator", rational.get("numerator").bigIntegerValue().multiply(BigInteger.TWO));
+            rational.put("denominator", rational.get("denominator").bigIntegerValue().multiply(BigInteger.TWO));
+            rationals++;
+        }
+        assertThat(rationals).isEqualTo(21); // a0, rho, tau, 2 prices, 5 pool and 10 DRep thresholds, ref script fee
+
+        ProtocolParamUpdate tracked = TRACKER_JSON.treeToValue(json, ProtocolParamUpdate.class);
+        assertThat(HexUtil.encodeHexString(ConwayPParamsEncoder.encode(PParamsMapper.toConway(tracked))))
                 .isEqualTo(HexUtil.encodeHexString(nodePParams(answer)));
     }
 

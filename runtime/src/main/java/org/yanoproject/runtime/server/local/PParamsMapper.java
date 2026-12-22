@@ -5,7 +5,11 @@ import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.NegativeInteger;
 import co.nstant.in.cbor.model.Special;
 import co.nstant.in.cbor.model.UnsignedInteger;
+import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
+import com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -20,11 +24,12 @@ import java.util.TreeMap;
 
 /**
  * Turns the protocol parameters the ledger tracks for an epoch into the Conway parameters GetCurrentPParams answers
- * with: the 31 fields {@code ConwayPParamsEncoder} encodes, each copied as tracked.
+ * with: the 31 fields {@code ConwayPParamsEncoder} encodes, each copied as tracked, except
+ * that rationals are reduced: a genesis-seeded 0.20 is tracked as 2/10, and the node always sends lowest terms.
  * <p>
  * The source is the tracker's {@link ProtocolParamUpdate} rather than the domain {@code ProtocolParamsSnapshot},
  * because the snapshot holds rationals as decimals, which loses the numerator and denominator the node sends (2/3
- * has no exact decimal; 1/5 would come back as 2/10).
+ * has no exact decimal).
  * <p>
  * Cost models are normalised to the CBOR of a definite list of their costs. The tracker keeps an on-chain model as
  * the update's CBOR hex but a genesis-seeded one as a JSON array, so both forms of one list end up as the same bytes.
@@ -46,16 +51,16 @@ final class PParamsMapper {
                 .poolDeposit(tracked.getPoolDeposit())
                 .maxEpoch(tracked.getMaxEpoch())
                 .nOpt(tracked.getNOpt())
-                .poolPledgeInfluence(tracked.getPoolPledgeInfluence())
-                .expansionRate(tracked.getExpansionRate())
-                .treasuryGrowthRate(tracked.getTreasuryGrowthRate())
+                .poolPledgeInfluence(reduced(tracked.getPoolPledgeInfluence()))
+                .expansionRate(reduced(tracked.getExpansionRate()))
+                .treasuryGrowthRate(reduced(tracked.getTreasuryGrowthRate()))
                 .protocolMajorVer(tracked.getProtocolMajorVer())
                 .protocolMinorVer(tracked.getProtocolMinorVer())
                 .minPoolCost(tracked.getMinPoolCost())
                 .adaPerUtxoByte(tracked.getAdaPerUtxoByte())
                 .costModels(costModels(tracked.getCostModels()))
-                .priceMem(tracked.getPriceMem())
-                .priceStep(tracked.getPriceStep())
+                .priceMem(reduced(tracked.getPriceMem()))
+                .priceStep(reduced(tracked.getPriceStep()))
                 .maxTxExMem(tracked.getMaxTxExMem())
                 .maxTxExSteps(tracked.getMaxTxExSteps())
                 .maxBlockExMem(tracked.getMaxBlockExMem())
@@ -63,16 +68,61 @@ final class PParamsMapper {
                 .maxValSize(tracked.getMaxValSize())
                 .collateralPercent(tracked.getCollateralPercent())
                 .maxCollateralInputs(tracked.getMaxCollateralInputs())
-                .poolVotingThresholds(tracked.getPoolVotingThresholds())
-                .drepVotingThresholds(tracked.getDrepVotingThresholds())
+                .poolVotingThresholds(reduced(tracked.getPoolVotingThresholds()))
+                .drepVotingThresholds(reduced(tracked.getDrepVotingThresholds()))
                 .committeeMinSize(tracked.getCommitteeMinSize())
                 .committeeMaxTermLength(tracked.getCommitteeMaxTermLength())
                 .govActionLifetime(tracked.getGovActionLifetime())
                 .govActionDeposit(tracked.getGovActionDeposit())
                 .drepDeposit(tracked.getDrepDeposit())
                 .drepActivity(tracked.getDrepActivity())
-                .minFeeRefScriptCostPerByte(tracked.getMinFeeRefScriptCostPerByte())
+                .minFeeRefScriptCostPerByte(reduced(tracked.getMinFeeRefScriptCostPerByte()))
                 .build();
+    }
+
+    private static PoolVotingThresholds reduced(PoolVotingThresholds tracked) {
+        return tracked == null ? null : PoolVotingThresholds.builder()
+                .pvtMotionNoConfidence(reduced(tracked.getPvtMotionNoConfidence()))
+                .pvtCommitteeNormal(reduced(tracked.getPvtCommitteeNormal()))
+                .pvtCommitteeNoConfidence(reduced(tracked.getPvtCommitteeNoConfidence()))
+                .pvtHardForkInitiation(reduced(tracked.getPvtHardForkInitiation()))
+                .pvtPPSecurityGroup(reduced(tracked.getPvtPPSecurityGroup()))
+                .build();
+    }
+
+    private static DrepVoteThresholds reduced(DrepVoteThresholds tracked) {
+        return tracked == null ? null : DrepVoteThresholds.builder()
+                .dvtMotionNoConfidence(reduced(tracked.getDvtMotionNoConfidence()))
+                .dvtCommitteeNormal(reduced(tracked.getDvtCommitteeNormal()))
+                .dvtCommitteeNoConfidence(reduced(tracked.getDvtCommitteeNoConfidence()))
+                .dvtUpdateToConstitution(reduced(tracked.getDvtUpdateToConstitution()))
+                .dvtHardForkInitiation(reduced(tracked.getDvtHardForkInitiation()))
+                .dvtPPNetworkGroup(reduced(tracked.getDvtPPNetworkGroup()))
+                .dvtPPEconomicGroup(reduced(tracked.getDvtPPEconomicGroup()))
+                .dvtPPTechnicalGroup(reduced(tracked.getDvtPPTechnicalGroup()))
+                .dvtPPGovGroup(reduced(tracked.getDvtPPGovGroup()))
+                .dvtTreasuryWithdrawal(reduced(tracked.getDvtTreasuryWithdrawal()))
+                .build();
+    }
+
+    private static UnitInterval reduced(UnitInterval tracked) {
+        if (tracked == null) {
+            return null;
+        }
+        BigInteger gcd = gcd(tracked);
+        return new UnitInterval(tracked.getNumerator().divide(gcd), tracked.getDenominator().divide(gcd));
+    }
+
+    private static NonNegativeInterval reduced(NonNegativeInterval tracked) {
+        if (tracked == null) {
+            return null;
+        }
+        BigInteger gcd = gcd(tracked);
+        return new NonNegativeInterval(tracked.getNumerator().divide(gcd), tracked.getDenominator().divide(gcd));
+    }
+
+    private static BigInteger gcd(UnitInterval value) {
+        return value.getNumerator().gcd(value.getDenominator()).max(BigInteger.ONE);
     }
 
     private static Map<Integer, String> costModels(Map<Integer, String> tracked) {
