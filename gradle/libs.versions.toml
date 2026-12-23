@@ -1,5 +1,5 @@
 [versions]
-yaci = "0.5.0-pre18-n2c-4afd60d-SNAPSHOT"
+yaci = "0.5.0-pre18-n2c-544525f-SNAPSHOT"
 cardano-client-lib = "0.8.0-pre9-SNAPSHOT"
 julc="0.1.0-pre22"
 bouncycastle = "1.84"
