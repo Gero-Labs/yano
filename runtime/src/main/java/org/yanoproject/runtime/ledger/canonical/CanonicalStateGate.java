@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -61,6 +62,9 @@ import java.util.function.Supplier;
  * mid-block; reads the published tip; asks the installed {@link CanonicalSnapshotSource} for one
  * RocksDB snapshot plus a copy of in-memory values; and releases the read lock. The snapshot is
  * therefore always one fully applied tip.</p>
+ * <p>A writer about to hold the gate for long (the follower at an epoch boundary: minutes on mainnet) calls
+ * {@link #serveStateBeforeWrite()} first. {@link SnapshotPurpose#LOCAL_STATE_QUERY} acquisitions then get the state
+ * before the section instead of waiting for its end; the other purposes still wait.</p>
  *
  * <h2>Bounded resources</h2>
  * <p>At most {@code yano.validation.max-live-snapshots} (default 4) snapshots should be live. Beyond
@@ -75,6 +79,9 @@ public final class CanonicalStateGate {
 
     /** Default for {@code yano.validation.max-live-snapshots}. */
     public static final int DEFAULT_MAX_LIVE_SNAPSHOTS = 4;
+
+    /** How often a waiting state query looks for {@link #serveStateBeforeWrite() an offered state}. */
+    private static final long STATE_BEFORE_WRITE_POLL_MILLIS = 20;
 
     private static final ThreadLocal<CanonicalStateGate> CURRENT_WRITER = new ThreadLocal<>();
     // Gates for ChainState implementations that do not own one (test doubles). Weak keys: the gate
@@ -116,6 +123,8 @@ public final class CanonicalStateGate {
     private boolean sectionChanged;
     private List<Runnable> afterRelease = new ArrayList<>();
     private CanonicalStateGate previousWriter;
+    // The state before the running write section; set and cleared by the writer, null when none is offered.
+    private volatile CanonicalSnapshot stateBeforeWrite;
 
     /**
      * @param tipReader reads the durable chain tip; called when a write section ends
@@ -304,6 +313,7 @@ public final class CanonicalStateGate {
         List<Runnable> hooks = afterRelease;
         afterRelease = new ArrayList<>();
         CanonicalTip published = null;
+        CanonicalSnapshot before = stateBeforeWrite;
         try {
             if (sectionChanged) {
                 publishNextGeneration();
@@ -317,7 +327,11 @@ public final class CanonicalStateGate {
                 CURRENT_WRITER.remove();
             }
             previousWriter = null;
+            stateBeforeWrite = null;
             lock.writeLock().unlock();
+            if (before != null) {
+                before.release();
+            }
         }
         for (Runnable hook : hooks) {
             runHook(hook);
@@ -495,7 +509,17 @@ public final class CanonicalStateGate {
             return Lookup.unavailable("live canonical snapshot cap reached (" + cap + "); shadow request dropped");
         }
         CanonicalSnapshot snapshot;
-        lock.readLock().lock();
+        if (purpose != SnapshotPurpose.LOCAL_STATE_QUERY) {
+            lock.readLock().lock();
+        } else {
+            CanonicalSnapshot before = lockForReadOrRetainStateBeforeWrite();
+            if (before != null) {
+                return Lookup.present(before);
+            }
+            if (lock.getReadHoldCount() == 0) {
+                return Lookup.unavailable("interrupted while waiting for a canonical snapshot");
+            }
+        }
         try {
             CanonicalTip current = withEpochs(tip);
             CanonicalSnapshotSource.Captured captured = source.capture(current);
@@ -519,6 +543,55 @@ public final class CanonicalStateGate {
             log.warn("Live canonical snapshots ({}) exceed the cap ({}) for a {} acquisition", live, cap, purpose);
         }
         return Lookup.present(snapshot);
+    }
+
+    /**
+     * Waits for the read lock, or for a writer to offer the state before its section, whichever comes first.
+     *
+     * @return the offered state with a reference for the caller, or {@code null}: the read lock is then held, unless
+     *         the thread was interrupted
+     */
+    private CanonicalSnapshot lockForReadOrRetainStateBeforeWrite() {
+        while (true) {
+            CanonicalSnapshot before = stateBeforeWrite;
+            if (before != null) {
+                try {
+                    return before.retain();
+                } catch (IllegalStateException freed) {
+                    // The section just ended: the read lock is available, or another writer has it.
+                }
+            }
+            try {
+                if (lock.readLock().tryLock(STATE_BEFORE_WRITE_POLL_MILLIS, TimeUnit.MILLISECONDS)) {
+                    return null;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Offers the current state to {@link SnapshotPurpose#LOCAL_STATE_QUERY} acquisitions until the calling writer's
+     * outermost section ends. Call it before the section writes anything: the state is captured here. Without a
+     * snapshot the section goes on and those acquisitions wait, as they do for any other section.
+     *
+     * @throws IllegalStateException when the calling thread is not in a write section
+     */
+    public void serveStateBeforeWrite() {
+        if (!lock.isWriteLockedByCurrentThread()) {
+            throw new IllegalStateException("The state before a write is offered from inside the write section");
+        }
+        if (stateBeforeWrite != null) {
+            return;
+        }
+        Lookup<CanonicalSnapshot> captured = captureInWriteSection(SnapshotPurpose.LOCAL_STATE_QUERY);
+        if (captured instanceof Lookup.Present<CanonicalSnapshot>(CanonicalSnapshot snapshot)) {
+            stateBeforeWrite = snapshot;
+        } else {
+            log.debug("State queries wait for this write section: {}", captured);
+        }
     }
 
     /**
