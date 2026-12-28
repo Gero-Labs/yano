@@ -59,6 +59,7 @@ import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.utxo.UtxoStoreWriter;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
+import org.rocksdb.RocksDBException;
 import org.slf4j.Logger;
 
 import java.math.BigInteger;
@@ -91,11 +92,21 @@ public final class LedgerStateSubsystem implements Subsystem {
                 || engines == null || !LedgerValidationEngines.JAVA_JULC.equals(engines.admissionEngineName())
                 || !(engines.admissionEngine() instanceof JavaLedgerValidationEngine engine))
             throw new IllegalStateException("Dijkstra sync requires RocksDB, UTxO, accounts, AdaPot, governance, rewards, stake snapshots, epoch parameters and java-julc");
+        restorePoolCertificates(direct, accounts);
         var epochs = effectiveEpochParamProvider().getEpochSlotCalc();
         engine.enableDijkstraAdmission(accounts.dijkstraProfile());
         if (config.isEnableBlockProducer()) engine.enableDijkstraBlockSelection();
         return new DijkstraFollower(direct, accounts, utxos,
                 new DijkstraBlockTransition(engines.admissionEngine(), epochs::slotToEpoch), engines.envFactory());
+    }
+
+    private void restorePoolCertificates(DirectRocksDBChainState chain, DefaultAccountStateStore accounts) {
+        try {
+            var result = accounts.restorePoolCertificates(chain::visitBlocks, genesisBootstrapData.shelley().pools());
+            if (result.restored() > 0) log.info("Restored {} pool registration certificates", result.restored());
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Failed to restore pool registration certificates", e);
+        }
     }
 
     public void setDijkstraUpgrade(DijkstraGenesis.Upgrade upgrade) {

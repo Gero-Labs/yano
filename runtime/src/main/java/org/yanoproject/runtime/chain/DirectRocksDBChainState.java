@@ -55,6 +55,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 /**
  * Direct RocksDB implementation of ChainState
@@ -964,6 +965,21 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         } catch (Exception e) {
             log.error("Failed to get block by number", e);
             return null;
+        }
+    }
+
+    /** Passes the stored canonical blocks of an inclusive slot range to a visitor, in slot order. */
+    public void visitBlocks(long fromSlot, long toSlot, Consumer<byte[]> visitor) {
+        try (ReadOptions options = new ReadOptions().setFillCache(false);
+             RocksIterator iterator = db.newIterator(slotToHashHandle, options)) {
+            for (iterator.seek(longToBytes(fromSlot)); iterator.isValid() && bytesToLong(iterator.key()) <= toSlot;
+                 iterator.next()) {
+                byte[] block = db.get(blocksHandle, options, iterator.value());
+                if (block != null) visitor.accept(block);
+            }
+            iterator.status();
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Failed to read blocks from slot " + fromSlot + " to " + toSlot, e);
         }
     }
 

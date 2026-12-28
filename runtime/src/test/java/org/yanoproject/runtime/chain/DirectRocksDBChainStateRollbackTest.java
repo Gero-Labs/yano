@@ -14,6 +14,7 @@ import org.rocksdb.RocksDBException;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.ArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -72,6 +73,18 @@ class DirectRocksDBChainStateRollbackTest {
         assertThat(chainState.getEraStartSlot(8)).isEmpty();
         chainState.setEraStartSlot(8, 24L);
         assertThat(chainState.getEraStartSlot(8)).hasValue(24L);
+    }
+
+    @Test
+    void visitsTheStoredBlocksOfAnInclusiveSlotRangeInOrder() {
+        for (int i = 1; i <= 4; i++) {
+            chainState.storeBlockHeader(hash(i), (long) i, i * 10L, new byte[]{(byte) i});
+            // Headers run ahead of bodies.
+            if (i < 4) chainState.storeBlock(hash(i), (long) i, i * 10L, new byte[]{(byte) i});
+        }
+        var seen = new ArrayList<Byte>();
+        chainState.visitBlocks(11, 40, block -> seen.add(block[0]));
+        assertThat(seen).containsExactly((byte) 2, (byte) 3);
     }
 
     @Test

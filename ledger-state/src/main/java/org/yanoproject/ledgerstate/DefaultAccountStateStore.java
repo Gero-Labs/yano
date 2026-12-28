@@ -1524,6 +1524,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
     }
 
+    /**
+     * Fills in the registration certificates that state written by an earlier build lacks. Dijkstra compares a pool
+     * update with the whole previous certificate, so without them the first update of such a pool cannot be checked.
+     */
+    public PoolCertificateRestorer.Result restorePoolCertificates(PoolCertificateRestorer.BlockSource blocks,
+                                                                  List<GenesisPool> genesisPools)
+            throws RocksDBException {
+        return new PoolCertificateRestorer(db, cfState, epochParamProvider.getEpochSlotCalc(), getLatestAppliedSlot())
+                .restore(blocks, genesisPools);
+    }
+
     static Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(
             RocksIterator it, String poolHash, int epoch) {
         it.seekForPrev(poolParamsHistKey(poolHash, epoch));
@@ -3647,8 +3658,9 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     else registeredIn = treatAsFreshRegistration ? currentEpoch : Math.addExact(currentEpoch, 2);
                 }
                 // Dijkstra compares the whole latest registration, including relay variants and metadata.
+                // That registration can be from any earlier era.
                 String original = null;
-                if (tx.getCbor() != null && (era == Era.Dijkstra || (era == Era.Conway && hasDijkstraUpgrade()))) {
+                if (tx.getCbor() != null && (era == Era.Dijkstra || hasDijkstraUpgrade())) {
                     var certificates = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(4).orElseThrow();
                     original = HexUtil.encodeHexString(certificates.untagIf(258).items().get(certIdx).bytes());
                 }
