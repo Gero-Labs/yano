@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.raw.FieldType;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.util.DijkstraProfile;
 
 import java.util.function.Consumer;
 
@@ -177,6 +178,25 @@ class HaskellPolicyTest {
         String body = "a3" + INPUTS + "0181" + output + FEE;
         bothAccept(body.formatted(multiAsset(1483, 10, "01")), "a0");
         bothReject(body.formatted(multiAsset(1485, 7, "01")), "a0", "too big to compact");
+    }
+
+    /** cardano-ledger #6391 (node 12.0.1) lifts the compact limit from decoder version 12, in a value and in mint. */
+    @Test
+    void currentDijkstraHasNoCompactMultiAssetLimit() {
+        String output = "a2" + "00" + "581d60" + "33".repeat(28) + "01" + "8200" + multiAsset(1485, 7, "01");
+        for (String body : new String[]{
+                "a4" + INPUTS + OUTPUTS + FEE + "09" + multiAsset(1485, 7, "01"),
+                "a3" + INPUTS + "0181" + output + FEE}) {
+            RawTx tx = RawTx.of(HexUtil.decodeHexString("83" + body + "a0f6"));
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.CURRENT))
+                    .doesNotThrowAnyException();
+            // Projection reads transactions that some PV12 chain already accepted.
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx)).doesNotThrowAnyException();
+            for (var historical : new DijkstraProfile[]{DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2}) {
+                assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx, historical))
+                        .isInstanceOf(TxDecodingException.class).hasMessageContaining("too big to compact");
+            }
+        }
     }
 
     /** A multi-asset of {@code assets} two-byte names spread over {@code policies} policies, each of one amount. */

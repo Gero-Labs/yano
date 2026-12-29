@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 
@@ -127,6 +128,29 @@ class LeiosStakeSnapshotTest {
             assertThat(snapshot.pools().getFirst().registration().blsPublicKey()).isEqualTo("aa".repeat(192));
             assertThat(snapshot.pools().getLast().stake()).isZero();
             assertThatThrownBy(() -> LeiosStakeSnapshot.decode(snapshot.encode(), 12)).hasMessageContaining("voting epoch");
+        }
+    }
+
+    /** cardano-ledger #6381 (node 12.0.1) selects from the pool distribution, which needs a delegator but no stake. */
+    @Test
+    void currentRulesSeatOnlyPoolsWithADelegator(@TempDir Path path) throws Exception {
+        try (var rocks = TestRocksDBHelper.create(path)) {
+            var store = open(rocks);
+            store.setDijkstraProfile(DijkstraProfile.CURRENT);
+            var state = rocks.cfState();
+            for (String pool : new String[]{POOL, KEYLESS}) {
+                rocks.db().put(state, poolDepositKey(pool), pool(null, null));
+                rocks.db().put(state, poolParamsHistKey(pool, 11), pool(null, null));
+            }
+            rocks.db().put(state, accountKey(0, ACCOUNT), AccountStateCborCodec.encodeStakeAccount(ZERO, ZERO));
+            rocks.db().put(state, poolDelegKey(0, ACCOUNT), AccountStateCborCodec.encodePoolDelegation(KEYLESS, 10, 0, 0));
+
+            store.createAndCommitDelegationSnapshot(9, Map.of());
+
+            assertThat(store.leiosStakeForVotingEpoch(11).pools()).singleElement().satisfies(pool -> {
+                assertThat(pool.poolId()).isEqualTo(KEYLESS);
+                assertThat(pool.stake()).isZero();
+            });
         }
     }
 

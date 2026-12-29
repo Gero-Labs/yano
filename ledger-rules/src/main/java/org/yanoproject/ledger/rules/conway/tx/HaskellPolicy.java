@@ -45,9 +45,12 @@ import java.util.Set;
 public final class HaskellPolicy implements FormatPolicy {
 
     /** Conway's decoder version: {@code eraProtVerLow ConwayEra} (Era.hs:132). */
-    public static final HaskellPolicy CONWAY = new HaskellPolicy(false);
-    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true);
+    public static final HaskellPolicy CONWAY = new HaskellPolicy(false, true);
+    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true, false);
+    /** Reads what any PV12 chain accepted, so it applies neither rule on which those chains differ. */
+    private static final HaskellPolicy ANY_DIJKSTRA = new HaskellPolicy(false, false);
     private final boolean requireDefiniteNativeKeys;
+    private final boolean limitMultiAsset;
 
     private static final int KEY_HASH_LENGTH = 28;
     private static final int HASH32_LENGTH = 32;
@@ -99,8 +102,9 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A map's head with an 8-byte length, which cborg reports as {@code TypeMapLen64}. */
     private static final int MAP_HEAD_8_BYTES = 0xbb;
 
-    private HaskellPolicy(boolean requireDefiniteNativeKeys) {
+    private HaskellPolicy(boolean requireDefiniteNativeKeys, boolean limitMultiAsset) {
         this.requireDefiniteNativeKeys = requireDefiniteNativeKeys;
+        this.limitMultiAsset = limitMultiAsset;
     }
 
     /** Walks a Conway transaction with this policy: its array, body, witness set, validity flag and aux data. */
@@ -116,7 +120,7 @@ public final class HaskellPolicy implements FormatPolicy {
     public static void checkDijkstraTransaction(RawTx tx) {
         // Projection can read retained transactions from any PV12 chain. Admission and block
         // validation additionally enforce the network-specific encoding in DijkstraChecks.
-        RawTx.walk(tx.span(), Era.Dijkstra, CONWAY);
+        RawTx.walk(tx.span(), Era.Dijkstra, ANY_DIJKSTRA);
     }
 
     public static void checkDijkstraTransaction(RawTx tx, DijkstraProfile profile) {
@@ -171,15 +175,16 @@ public final class HaskellPolicy implements FormatPolicy {
     /**
      * A record is in no tag, as Haskell does not look through one, or in its own: the aux data map's 259
      * ({@code TagD 259}, Alonzo/TxAuxData.hs:269-271). A proposal procedure, an item of a set, is a {@code RecD}
-     * record (Procedures.hs:559-570). A multi-asset, of a value or of mint, is small enough to compact, at every
-     * decoder version ({@code decodeMultiAsset}, Mary/Value.hs:327-337).
+     * record (Procedures.hs:559-570). A multi-asset, of a value or of mint, is small enough to compact below
+     * decoder version 12 ({@code decodeMultiAsset}, Mary/Value.hs:327-337). cardano-ledger #6391 (node 12.0.1) lifted
+     * the limit from version 12; the older PV12 test networks still have it.
      */
     @Override
     public void enter(RecordSpec record, CborSpan container, Era era) {
         if (record == PROPOSAL) {
             definite(container, record.name() + " is a RecD record");
         }
-        if (isMultiAsset(record)) {
+        if (limitMultiAsset && isMultiAsset(record)) {
             smallEnoughToCompact(container);
         }
         CborSpan content = container;

@@ -3211,7 +3211,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         if (!dijkstra) return;
         // W49 seatInitialLeiosCommittee builds set from the genesis mark. They vote in
         // epochs 0 and 1 respectively. Never reconstruct their keys from live registrations.
-        var candidates = pools.stream().map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
+        var candidates = pools.stream().filter(pool -> standsForLeios(stakes.get(pool.poolHash())))
+                .map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
                 stakes.getOrDefault(pool.poolHash(), BigInteger.ZERO), genesisRegistration(pool, shelley.poolDeposit())))
                 .toList();
         for (int epoch = 0; epoch < 2; epoch++) {
@@ -5132,6 +5133,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         return credits;
     }
 
+    /**
+     * cardano-ledger #6381 (node 12.0.1) selects the committee from the pool distribution, which leaves out a pool
+     * without delegators but keeps one whose delegators hold nothing. W49 seats every active pool. The seats number
+     * the signers of a certificate, so a pool too many makes a valid certificate malformed.
+     *
+     * @param stake the pool's delegated stake, null without a delegator
+     */
+    private boolean standsForLeios(BigInteger stake) {
+        return stake != null || dijkstraProfile != DijkstraProfile.CURRENT;
+    }
+
     private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)
             throws RocksDBException {
         int markEpoch = Math.addExact(epoch, 1);
@@ -5141,6 +5153,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         forEachRegisteredPool((id, latest) -> {
             if (!retired.contains(id)) {
                 var amount = stakes.remove(id);
+                if (!standsForLeios(amount)) return;
                 pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
                         snapshotPoolRegistration(id, votingEpoch).orElseThrow(
                                 () -> new IllegalStateException("Missing active registration for pool " + id))));

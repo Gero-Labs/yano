@@ -33,7 +33,7 @@ import java.util.function.LongToIntFunction;
 import java.util.stream.Stream;
 
 /** Musashi w49. Ledger 7e72138b and cardano-base 3446787a, Cardano.Crypto.Leios.
- * Stake includes all active pools, even if they cannot sign or fall outside the committee. */
+ * Stake includes all pools of the snapshot, even if they cannot sign or fall outside the committee. */
 public final class LeiosCommittee {
     public static final String SIGNATURE_DOMAIN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 

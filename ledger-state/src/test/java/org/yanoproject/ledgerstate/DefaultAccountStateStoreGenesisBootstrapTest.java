@@ -23,6 +23,7 @@ import com.bloxbean.cardano.client.transaction.spec.cert.MultiHostName;
 import com.bloxbean.cardano.client.transaction.spec.cert.SingleHostAddr;
 import com.bloxbean.cardano.client.transaction.spec.cert.SingleHostName;
 import org.yanoproject.api.genesis.GenesisRelay;
+import org.yanoproject.api.util.DijkstraProfile;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import com.bloxbean.cardano.client.util.HexUtil;
@@ -158,6 +159,25 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
             }
             assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(-1)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(2)).hasMessageContaining("Missing completed");
+        }
+    }
+
+    @Test
+    void currentRulesDoNotSeatAGenesisPoolWithoutADelegator() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            store.setDijkstraProfile(DijkstraProfile.CURRENT);
+            var tracker = new EpochParamTracker(provider(), true);
+            tracker.applyEnactedParamChange(0, ProtocolParamUpdate.builder().leiosCommitteeSize(1).build());
+            store.setParamTracker(tracker);
+            var staking = payload(GENESIS_HASH).shelley();
+            var undelegated = new ShelleyGenesisBootstrap(staking.initialFunds(), staking.maxLovelaceSupply(),
+                    staking.keyDeposit(), staking.poolDeposit(), staking.pools(), List.of());
+            store.handleGenesisBlock(new GenesisBlockEvent(Era.Dijkstra, 0, 0, 0, "bb",
+                    new GenesisBootstrapData(GENESIS_HASH, undelegated)));
+            assertThat(store.isPoolRegistered(POOL_HASH)).isTrue();
+            assertThat(store.leiosStakeForVotingEpoch(0).pools()).isEmpty();
+            assertThat(store.leiosStakeForVotingEpoch(1).pools()).isEmpty();
         }
     }
 
